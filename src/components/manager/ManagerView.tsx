@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
-import { dbEngine } from '../../lib/dbEngine';
+import { dbEngine, generateUUID } from '../../lib/dbEngine';
+import { supabase } from '../../lib/supabaseClient';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
 import { QRCodeModal } from '../common/QRCodeModal';
@@ -72,6 +73,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
   const [newServerUsername, setNewServerUsername] = useState('');
   const [newServerName, setNewServerName] = useState('');
   const [newServerEmail, setNewServerEmail] = useState('');
+  const [newServerPassword, setNewServerPassword] = useState('');
 
   // Assign tables to server modal
   const [assigningServer, setAssigningServer] = useState<string | null>(null);
@@ -141,17 +143,80 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
     }
   };
 
-  const handleCreateServer = (e: React.FormEvent) => {
+  const handleCreateServer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newServerUsername || !newServerName || !newServerEmail) return;
     try {
-      dbEngine.createServerProfile(restaurantId, newServerUsername, newServerName, newServerEmail);
+      if (isDemoMode) {
+        dbEngine.createServerProfile(restaurantId, newServerUsername, newServerName, newServerEmail);
+      } else {
+        if (!newServerPassword || newServerPassword.length < 8) {
+          alert('Un mot de passe (min 8 caractères) est requis en mode Live.');
+          return;
+        }
+        const sessionRes = await supabase?.auth.getSession();
+        const token = sessionRes?.data?.session?.access_token;
+        if (!token) {
+          alert('Session expirée. Veuillez vous reconnecter.');
+          return;
+        }
+        const resp = await fetch('/api/staff', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            restaurantId,
+            username: newServerUsername,
+            fullName: newServerName,
+            email: newServerEmail,
+            password: newServerPassword,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data?.error || 'Erreur lors de la création du serveur');
+        }
+        await dbEngine.refreshStateFromSupabase();
+      }
       setNewServerUsername('');
       setNewServerName('');
       setNewServerEmail('');
+      setNewServerPassword('');
       setIsAddingServer(false);
     } catch (err: any) {
-      alert(err?.message);
+      alert(err?.message || 'Erreur lors de la création du serveur');
+    }
+  };
+
+  const handleRotateQr = async (tableId: string) => {
+    try {
+      if (isDemoMode) {
+        dbEngine.updateTable(tableId, { qr_token: generateUUID() });
+        return;
+      }
+      const sessionRes = await supabase?.auth.getSession();
+      const token = sessionRes?.data?.session?.access_token;
+      if (!token) {
+        alert('Session expirée. Veuillez vous reconnecter.');
+        return;
+      }
+      const resp = await fetch('/api/qr-rotate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ tableId }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data?.error || 'Erreur lors de la rotation du QR');
+      }
+      await dbEngine.refreshStateFromSupabase();
+    } catch (err: any) {
+      alert(err?.message || 'Erreur lors de la rotation du QR');
     }
   };
 
@@ -534,6 +599,14 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                             <QrCode className="w-3.5 h-3.5" />
                             QR Code
                           </button>
+                          <button
+                            onClick={() => handleRotateQr(t.id)}
+                            title="Régénérer le jeton QR de cette table"
+                            className="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Régénérer
+                          </button>
                         </td>
                       </tr>
                     );
@@ -640,11 +713,25 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                       type="email"
                       value={newServerEmail}
                       onChange={(e) => setNewServerEmail(e.target.value)}
-                      placeholder="hedi@demolounge.tn"
+                      placeholder="hedi@zoobar.tn"
                       className="text-xs p-2.5 rounded-xl border border-slate-200 w-full focus:outline-hidden focus:border-amber-400"
                       required
                     />
                   </div>
+                  {!isDemoMode && (
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 block mb-1">Mot de passe (min 8) :</label>
+                      <input
+                        type="password"
+                        value={newServerPassword}
+                        onChange={(e) => setNewServerPassword(e.target.value)}
+                        placeholder="••••••••"
+                        minLength={8}
+                        className="text-xs p-2.5 rounded-xl border border-slate-200 w-full focus:outline-hidden focus:border-amber-400"
+                        required
+                      />
+                    </div>
+                  )}
                   <div className="flex gap-2">
                     <button
                       type="submit"
