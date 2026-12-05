@@ -92,6 +92,7 @@ export interface Category {
   restaurant_id: string;
   name: string;
   icon?: string;
+  section?: string;
   display_order: number;
   is_active: boolean;
   created_at: string;

@@ -340,6 +340,7 @@ class DatabaseEngine {
     if (!isSupabaseConfigured || !supabase) return;
 
     const tableMap: Record<string, RealtimeEventType> = {
+      restaurants: 'MENU_UPDATED',
       table_sessions: 'SESSION_UPDATED',
       orders: 'ORDER_UPDATED',
       order_items: 'ORDER_UPDATED',
@@ -554,6 +555,64 @@ class DatabaseEngine {
     if (this.isRemoteActive()) {
       void this.tryHydrateFromSupabase();
     }
+  }
+
+  public updateRestaurant(
+    restaurantId: string,
+    updates: Partial<
+      Pick<
+        Restaurant,
+        'name' | 'tagline' | 'wifi_ssid' | 'wifi_password' | 'address' | 'phone' | 'currency' | 'tax_rate'
+      >
+    >,
+    userId?: string,
+    userName?: string
+  ): Restaurant {
+    const state = this.getState();
+    const restaurant = state.restaurants.find((r) => r.id === restaurantId);
+    if (!restaurant) throw new Error('Restaurant introuvable');
+
+    const { id: _id, slug: _slug, created_at: _createdAt, ...safeUpdates } = updates as Partial<Restaurant>;
+    void _id;
+    void _slug;
+    void _createdAt;
+
+    const updatedAt = new Date().toISOString();
+    Object.assign(restaurant, safeUpdates, { updated_at: updatedAt });
+
+    const remotePayload: Record<string, unknown> = {
+      ...safeUpdates,
+      updated_at: updatedAt,
+    };
+    if ('wifi_ssid' in safeUpdates) {
+      remotePayload.wifi_ssid = safeUpdates.wifi_ssid || null;
+    }
+    if ('wifi_password' in safeUpdates) {
+      remotePayload.wifi_password = safeUpdates.wifi_password || null;
+    }
+
+    if (this.isRemoteActive()) {
+      this.runRemote('restaurants.update', () =>
+        supabase!.from('restaurants').update(remotePayload).eq('id', restaurantId)
+      );
+    }
+
+    this.logAudit(
+      restaurantId,
+      'UPDATE_RESTAURANT',
+      'RESTAURANT',
+      restaurantId,
+      {
+        wifi_ssid: restaurant.wifi_ssid || null,
+        wifi_updated: 'wifi_ssid' in safeUpdates || 'wifi_password' in safeUpdates,
+      },
+      userId,
+      userName,
+      true
+    );
+    this.persistLocal();
+    broadcastEvent('MENU_UPDATED', restaurant);
+    return restaurant;
   }
 
   public getProfileByUsername(username: string): Profile | undefined {

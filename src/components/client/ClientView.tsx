@@ -311,7 +311,7 @@ export const ClientView: React.FC<ClientViewProps> = ({
       list = list.filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q)
+          (p.description || '').toLowerCase().includes(q)
       );
     }
 
@@ -376,11 +376,12 @@ export const ClientView: React.FC<ClientViewProps> = ({
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setShowWifiModal(true)}
-                title="WiFi Client"
+                title="Wi-Fi Client"
                 aria-label="Informations WiFi"
-                className="w-8 h-8 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-amber-300 flex items-center justify-center border border-slate-700 transition"
+                className="h-8 px-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-200 hover:text-amber-300 flex items-center gap-1.5 border border-slate-700 text-xs font-bold transition"
               >
-                <Wifi className="w-4 h-4" />
+                <Wifi className="w-3.5 h-3.5 text-sky-400" />
+                <span>Wi-Fi</span>
               </button>
 
               {onSwitchTable && (
@@ -1211,24 +1212,30 @@ export const ClientView: React.FC<ClientViewProps> = ({
             <p className="text-xs text-slate-400 text-center mt-1">Connexion gratuite pour nos clients</p>
 
             <div className="bg-slate-950 rounded-2xl p-4 my-4 border border-slate-800 space-y-3">
-              {restaurant.wifi_ssid && restaurant.wifi_password ? (
+              {restaurant.wifi_ssid || restaurant.wifi_password ? (
                 <>
-                  <div>
-                    <span className="text-[10px] text-slate-400 uppercase font-bold block">Réseau (SSID)</span>
-                    <p className="text-sm font-mono font-bold text-slate-200 mt-0.5">{restaurant.wifi_ssid}</p>
-                  </div>
+                  {restaurant.wifi_ssid && (
+                    <div>
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block">Réseau (SSID)</span>
+                      <p className="text-sm font-mono font-bold text-slate-200 mt-0.5">{restaurant.wifi_ssid}</p>
+                    </div>
+                  )}
                   <div>
                     <span className="text-[10px] text-slate-400 uppercase font-bold block">Mot de passe</span>
-                    <div className="flex items-center justify-between mt-0.5">
-                      <p className="text-sm font-mono font-bold text-amber-400">{restaurant.wifi_password}</p>
-                      <button
-                        onClick={handleCopyWifi}
-                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs flex items-center gap-1 transition"
-                      >
-                        {copiedWifi ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedWifi ? 'Copié' : 'Copier'}</span>
-                      </button>
-                    </div>
+                    {restaurant.wifi_password ? (
+                      <div className="flex items-center justify-between mt-0.5">
+                        <p className="text-sm font-mono font-bold text-amber-400">{restaurant.wifi_password}</p>
+                        <button
+                          onClick={handleCopyWifi}
+                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs flex items-center gap-1 transition"
+                        >
+                          {copiedWifi ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedWifi ? 'Copié' : 'Copier'}</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-emerald-400 font-semibold mt-0.5">Réseau ouvert (sans mot de passe)</p>
+                    )}
                   </div>
                 </>
               ) : (

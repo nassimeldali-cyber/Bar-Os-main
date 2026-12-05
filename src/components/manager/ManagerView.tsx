@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { dbEngine, generateUUID } from '../../lib/dbEngine';
 import { supabase } from '../../lib/supabaseClient';
 import { useAuth } from '../../context/AuthContext';
@@ -26,9 +26,12 @@ import {
   Sparkles,
   ToggleLeft,
   ToggleRight,
-   FileText,
+  FileText,
   ChevronDown,
-  LogOut
+  LogOut,
+  Wifi,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 
 interface ManagerViewProps {
@@ -44,7 +47,22 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
   >('KPIS');
 
   const restaurantId = currentRestaurant?.id || dbEngine.getAllRestaurants()[0]?.id || '';
-  const currency = currentRestaurant?.currency || 'DT';
+  const liveRestaurant = useMemo(
+    () => dbEngine.getRestaurant(restaurantId) || currentRestaurant,
+    [restaurantId, currentRestaurant, lastEventTimestamp]
+  );
+  const currency = liveRestaurant?.currency || 'DT';
+
+  // Wi-Fi settings form
+  const [wifiSsid, setWifiSsid] = useState('');
+  const [wifiPassword, setWifiPassword] = useState('');
+  const [showWifiPassword, setShowWifiPassword] = useState(false);
+  const [wifiSavedNotice, setWifiSavedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setWifiSsid(liveRestaurant?.wifi_ssid || '');
+    setWifiPassword(liveRestaurant?.wifi_password || '');
+  }, [liveRestaurant?.id, liveRestaurant?.wifi_ssid, liveRestaurant?.wifi_password]);
 
   const staffProfiles = dbEngine.getStaffProfiles(restaurantId);
 
@@ -249,6 +267,22 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
     setNewProdDesc('');
     setNewProdPrice('');
     setIsAddingProduct(false);
+  };
+
+  const handleSaveWifi = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!restaurantId) return;
+    dbEngine.updateRestaurant(
+      restaurantId,
+      {
+        wifi_ssid: wifiSsid.trim(),
+        wifi_password: wifiPassword.trim(),
+      },
+      currentUser?.id,
+      currentUser?.full_name
+    );
+    setWifiSavedNotice('Paramètres Wi-Fi mis à jour pour tous les clients.');
+    setTimeout(() => setWifiSavedNotice(null), 4000);
   };
 
   const handleRunTests = async () => {
@@ -473,6 +507,73 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                   })}
                 </div>
               </div>
+            </div>
+
+            {/* Guest Wi-Fi Configuration Card */}
+            <div className="bg-white rounded-3xl p-5 border border-slate-200 shadow-2xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                <div>
+                  <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                    <Wifi className="w-4 h-4 text-sky-600" />
+                    Wi-Fi Clients (Zoo Bar)
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Les informations enregistrées ici s&apos;affichent immédiatement dans le menu QR des clients.
+                  </p>
+                </div>
+                {wifiSavedNotice && (
+                  <span className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+                    {wifiSavedNotice}
+                  </span>
+                )}
+              </div>
+
+              <form onSubmit={handleSaveWifi} className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                    Nom du réseau (SSID)
+                  </label>
+                  <input
+                    type="text"
+                    value={wifiSsid}
+                    onChange={(e) => setWifiSsid(e.target.value)}
+                    placeholder="Ex: ZOO_BAR_GUEST"
+                    className="w-full px-3 py-2 text-xs font-mono rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500 text-slate-900"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
+                    Mot de passe Wi-Fi
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showWifiPassword ? 'text' : 'password'}
+                      value={wifiPassword}
+                      onChange={(e) => setWifiPassword(e.target.value)}
+                      placeholder="Mot de passe client (laisser vide si ouvert)"
+                      className="w-full pl-3 pr-9 py-2 text-xs font-mono rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500 text-slate-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowWifiPassword((prev) => !prev)}
+                      aria-label={showWifiPassword ? 'Masquer le mot de passe Wi-Fi' : 'Afficher le mot de passe Wi-Fi'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      {showWifiPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    className="flex-1 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition shadow-sm"
+                  >
+                    Enregistrer le Wi-Fi
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}
