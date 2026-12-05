@@ -60,6 +60,7 @@ export interface TableItem {
   status: TableStatus;
   is_active: boolean;
   qr_code_url?: string;
+  qr_token?: string;
   created_at: string;
   updated_at: string;
 }

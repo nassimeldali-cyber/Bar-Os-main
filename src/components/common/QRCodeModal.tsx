@@ -7,7 +7,7 @@ interface QRCodeModalProps {
   table: TableItem;
   restaurant: Restaurant;
   onClose: () => void;
-  onOpenClientView: (restaurantId: string, tableId: string) => void;
+  onOpenClientView: (restaurantId: string, tableId: string, qrToken?: string) => void;
 }
 
 export const QRCodeModal: React.FC<QRCodeModalProps> = ({
@@ -19,9 +19,10 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [dataUrl, setDataUrl] = useState<string>('');
   
-  // URL to table menu
+  // URL to table menu (includes unguessable qr_token when available)
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const tableUrl = `${origin}?table=${table.id}&restaurant=${restaurant.id}`;
+  const tokenParam = table.qr_token ? `&token=${encodeURIComponent(table.qr_token)}` : '';
+  const tableUrl = `${origin}?table=${encodeURIComponent(table.id)}&restaurant=${encodeURIComponent(restaurant.id)}${tokenParam}`;
 
   useEffect(() => {
     if (canvasRef.current) {
@@ -92,7 +93,7 @@ export const QRCodeModal: React.FC<QRCodeModalProps> = ({
           {/* Action buttons */}
           <div className="grid grid-cols-3 gap-2 w-full">
             <button
-              onClick={() => onOpenClientView(restaurant.id, table.id)}
+              onClick={() => onOpenClientView(restaurant.id, table.id, table.qr_token)}
               className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-indigo-600 text-white rounded-xl text-xs font-semibold hover:bg-indigo-700 transition shadow-xs"
             >
               <ExternalLink className="w-4 h-4" />

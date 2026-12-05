@@ -13,10 +13,11 @@ import { ManagerView } from './components/manager/ManagerView';
 import { LoginPage } from './components/auth/LoginPage';
 import { SignupPage } from './components/auth/SignupPage';
 import { dbEngine } from './lib/dbEngine';
-import { Bell, X } from 'lucide-react';
+import { isSupabaseConfigured } from './lib/supabaseClient';
+import { Bell, ShieldAlert, X } from 'lucide-react';
 
 function MainApp() {
-  const { currentUser, isLoading } = useAuth();
+  const { currentUser, isLoading, isDemoMode } = useAuth();
   const { latestBanner, clearBanner } = useRealtime();
 
   const [currentView, setCurrentView] = useState<'CLIENT' | 'SERVER' | 'MANAGER'>('CLIENT');
@@ -24,9 +25,14 @@ function MainApp() {
   const [clientRestaurantId, setClientRestaurantId] = useState<string>(
     dbEngine.getAllRestaurants()[0]?.id || ''
   );
-  const [clientTableId, setClientTableId] = useState<string>(
-    dbEngine.getTables(dbEngine.getAllRestaurants()[0]?.id || '')[0]?.id || ''
-  );
+  const [clientTableId, setClientTableId] = useState<string>(() => {
+    if (isSupabaseConfigured) return '';
+    return dbEngine.getTables(dbEngine.getAllRestaurants()[0]?.id || '')[0]?.id || '';
+  });
+  const [clientQrToken, setClientQrToken] = useState<string | undefined>(() => {
+    if (isSupabaseConfigured) return undefined;
+    return dbEngine.getTables(dbEngine.getAllRestaurants()[0]?.id || '')[0]?.qr_token;
+  });
 
   const handleSwitchAuthMode = (mode: 'LOGIN' | 'SIGNUP') => {
     setAuthMode(mode);
@@ -37,19 +43,27 @@ function MainApp() {
       const urlParams = new URLSearchParams(window.location.search);
       const urlTable = urlParams.get('table');
       const urlRestaurant = urlParams.get('restaurant');
+      const urlToken = urlParams.get('token');
 
-      if (urlTable && urlRestaurant) {
+      if (urlToken) {
+        setClientQrToken(urlToken);
+        if (urlTable) setClientTableId(urlTable);
+        if (urlRestaurant) setClientRestaurantId(urlRestaurant);
+        setCurrentView('CLIENT');
+      } else if (urlTable && urlRestaurant && isDemoMode) {
         setClientTableId(urlTable);
         setClientRestaurantId(urlRestaurant);
+        setClientQrToken(dbEngine.getTableById(urlTable)?.qr_token);
         setCurrentView('CLIENT');
-      } else {
+      } else if (isDemoMode) {
         const tables = dbEngine.getTables(clientRestaurantId);
-        if (tables.length > 0) {
+        if (tables.length > 0 && !clientTableId) {
           setClientTableId(tables[0].id);
+          setClientQrToken(tables[0].qr_token);
         }
       }
     }
-  }, [clientRestaurantId]);
+  }, [clientRestaurantId, isDemoMode]);
 
   useEffect(() => {
     if (currentUser) {
@@ -63,16 +77,18 @@ function MainApp() {
 
   const handleNavigate = (
     view: 'CLIENT' | 'SERVER' | 'MANAGER',
-    params?: { tableId?: string; restaurantId?: string }
+    params?: { tableId?: string; restaurantId?: string; qrToken?: string }
   ) => {
     if (params?.tableId) setClientTableId(params.tableId);
     if (params?.restaurantId) setClientRestaurantId(params.restaurantId);
+    if (params?.qrToken) setClientQrToken(params.qrToken);
     setCurrentView(view);
   };
 
-  const handleOpenTableClient = (restaurantId: string, tableId: string) => {
+  const handleOpenTableClient = (restaurantId: string, tableId: string, qrToken?: string) => {
     setClientRestaurantId(restaurantId);
     setClientTableId(tableId);
+    setClientQrToken(qrToken || dbEngine.getTableById(tableId)?.qr_token);
     setCurrentView('CLIENT');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -86,6 +102,7 @@ function MainApp() {
   }
 
   const needsAuth = (currentView === 'SERVER' || currentView === 'MANAGER') && !currentUser;
+  const managerDenied = currentView === 'MANAGER' && currentUser && currentUser.role !== 'MANAGER';
 
   return (
     <div className="min-h-screen bg-slate-100 flex flex-col font-sans selection:bg-amber-400 selection:text-slate-950">
@@ -104,6 +121,7 @@ function MainApp() {
               </div>
               <button
                 onClick={clearBanner}
+                aria-label="Fermer l'alerte"
                 className="text-slate-400 hover:text-white p-1 rounded-lg"
               >
                 <X className="w-4 h-4" />
@@ -116,7 +134,15 @@ function MainApp() {
               <ClientView
                 restaurantId={clientRestaurantId}
                 tableId={clientTableId}
-                onSwitchTable={(newId) => setClientTableId(newId)}
+                qrToken={clientQrToken}
+                onSwitchTable={
+                  isDemoMode
+                    ? (newId) => {
+                        setClientTableId(newId);
+                        setClientQrToken(dbEngine.getTableById(newId)?.qr_token);
+                      }
+                    : undefined
+                }
               />
             )}
 
@@ -125,7 +151,23 @@ function MainApp() {
             )}
 
             {currentView === 'MANAGER' && (
-              <ManagerView onOpenTableClient={handleOpenTableClient} />
+              managerDenied ? (
+                <div className="max-w-md mx-auto mt-16 p-8 bg-white rounded-3xl border border-slate-200 shadow-sm text-center">
+                  <ShieldAlert className="w-12 h-12 text-amber-500 mx-auto mb-3" />
+                  <h2 className="text-lg font-black text-slate-900">Accès réservé aux gérants</h2>
+                  <p className="text-xs text-slate-500 mt-1 mb-5">
+                    Votre compte ({currentUser?.role}) ne dispose pas des autorisations pour accéder au back-office Gérant.
+                  </p>
+                  <button
+                    onClick={() => setCurrentView('SERVER')}
+                    className="py-2.5 px-5 bg-slate-900 text-white rounded-xl text-xs font-bold hover:bg-slate-800 transition"
+                  >
+                    Retour à l'espace Serveur
+                  </button>
+                </div>
+              ) : (
+                <ManagerView onOpenTableClient={handleOpenTableClient} />
+              )
             )}
           </div>
         </>

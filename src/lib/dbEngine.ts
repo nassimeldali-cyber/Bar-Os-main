@@ -1,7 +1,13 @@
 /**
  * Database Engine - BarLounge SaaS
- * Provides relational persistence, atomic business operations, 
+ * Provides relational persistence, atomic business operations,
  * strict constraint enforcement, audit logging, and realtime dispatching.
+ *
+ * - Demo mode (!isSupabaseConfigured): deterministic in-memory state with
+ *   optional browser localStorage persistence.
+ * - Live mode (isSupabaseConfigured): hydrates from Supabase, dispatches scoped
+ *   PostgreSQL mutations/RPCs with explicit error checking, and subscribes to
+ *   Supabase Realtime postgres_changes.
  */
 
 import {
@@ -27,15 +33,31 @@ import { supabase, isSupabaseConfigured } from './supabaseClient';
 import { SEED_STATE } from './seedData';
 
 const SYNC_CHANNEL_NAME = 'barlounge_sync_channel';
+const DEMO_STORAGE_KEY = 'barlounge_demo_state_v1';
+
+/**
+ * Generates an RFC 4122 v4 UUID compatible with PostgreSQL UUID columns.
+ */
+export function generateUUID(): string {
+  const cryptoObj = typeof globalThis !== 'undefined' ? (globalThis as any).crypto : undefined;
+  if (cryptoObj && typeof cryptoObj.randomUUID === 'function') {
+    return cryptoObj.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
 
 // Realtime event emitter
-export type RealtimeEventType = 
-  | 'ORDER_CREATED' 
-  | 'ORDER_UPDATED' 
-  | 'SESSION_UPDATED' 
-  | 'BILL_REQUESTED' 
-  | 'PAYMENT_PROCESSED' 
-  | 'SERVICE_REQUESTED' 
+export type RealtimeEventType =
+  | 'ORDER_CREATED'
+  | 'ORDER_UPDATED'
+  | 'SESSION_UPDATED'
+  | 'BILL_REQUESTED'
+  | 'PAYMENT_PROCESSED'
+  | 'SERVICE_REQUESTED'
   | 'NOTIFICATION_CREATED'
   | 'TABLE_STATUS_CHANGED'
   | 'MENU_UPDATED';
@@ -78,8 +100,7 @@ export function broadcastEvent(type: RealtimeEventType, data: any) {
     data,
     timestamp: new Date().toISOString()
   };
-  
-  // Local notification
+
   listeners.forEach((l) => {
     try {
       l(payload);
@@ -88,7 +109,6 @@ export function broadcastEvent(type: RealtimeEventType, data: any) {
     }
   });
 
-  // Cross-tab broadcast
   if (broadcastChannel) {
     try {
       broadcastChannel.postMessage(payload);
@@ -121,149 +141,198 @@ export interface DbState {
 
 export const EMPTY_STATE: DbState = SEED_STATE;
 
+function cloneSeedState(): DbState {
+  return JSON.parse(JSON.stringify(EMPTY_STATE));
+}
+
 class DatabaseEngine {
   private state: DbState;
   private currentRestaurantId: string | null = null;
+  private currentQrToken: string | null = null;
   private realtimeChannels: any[] = [];
+  private testMode = false;
+  private isRefreshing = false;
 
   constructor() {
     this.state = this.loadState();
     this.setupSupabaseRealtime();
-    this.tryHydrateFromSupabase();
+    void this.tryHydrateFromSupabase();
   }
 
   private loadState(): DbState {
-    return JSON.parse(JSON.stringify(EMPTY_STATE));
-  }
-
-  private saveState(state: DbState) {
-    this.syncToSupabase(state);
-  }
-
-  public async syncToSupabase(state: DbState = this.state): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) return;
-
-    const syncTable = async (table: string, data: any[]): Promise<void> => {
-      if (data.length === 0) return;
+    if (!isSupabaseConfigured && typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
       try {
-        await supabase!.from(table).upsert(data, { onConflict: 'id' });
+        const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as DbState;
+          if (parsed && Array.isArray(parsed.restaurants) && Array.isArray(parsed.tables)) {
+            return parsed;
+          }
+        }
       } catch (e) {
-        console.warn(`[Supabase] Sync failed for table "${table}", in-memory state remains source of truth`, e);
+        console.warn('[Demo] Failed to read localStorage state, falling back to seed', e);
       }
-    };
+    }
+    return cloneSeedState();
+  }
 
-    await Promise.all([
-      syncTable('restaurants', state.restaurants),
-      syncTable('restaurant_users', state.restaurantUsers),
-      syncTable('tables', state.tables),
-      syncTable('table_sessions', state.tableSessions),
-      syncTable('server_table_assignments', state.serverAssignments),
-      syncTable('categories', state.categories),
-      syncTable('products', state.products),
-      syncTable('orders', state.orders),
-      syncTable('order_items', state.orderItems),
-      syncTable('payments', state.payments),
-      syncTable('service_requests', state.serviceRequests),
-      syncTable('notifications', state.notifications),
-      syncTable('audit_logs', state.auditLogs),
-    ]);
+  private saveDemoLocalState() {
+    if (
+      !isSupabaseConfigured &&
+      !this.testMode &&
+      typeof window !== 'undefined' &&
+      typeof window.localStorage !== 'undefined'
+    ) {
+      try {
+        window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(this.state));
+      } catch (e) {
+        console.warn('[Demo] Failed to persist localStorage state', e);
+      }
+    }
+  }
+
+  private isRemoteActive(): boolean {
+    return Boolean(isSupabaseConfigured && supabase && !this.testMode);
+  }
+
+  /**
+   * Executes a targeted Supabase operation and checks `{ error }` explicitly
+   * (Supabase JS resolves rather than throws on PostgREST/RLS errors).
+   */
+  private runRemote(label: string, task: () => PromiseLike<{ data?: any; error: any }>): void {
+    if (!this.isRemoteActive()) return;
+    Promise.resolve()
+      .then(() => task())
+      .then(({ error }) => {
+        if (error) {
+          console.error(`[Supabase] ${label} failed:`, error.message || error);
+        }
+      })
+      .catch((err) => {
+        console.error(`[Supabase] ${label} threw:`, err);
+      });
+  }
+
+  private unwrapResult<T>(
+    result: PromiseSettledResult<{ data: T | null; error: any }>,
+    label: string
+  ): { ok: boolean; data: T | null } {
+    if (result.status === 'rejected') {
+      console.warn(`[Supabase] Query "${label}" rejected:`, result.reason);
+      return { ok: false, data: null };
+    }
+    const { data, error } = result.value;
+    if (error) {
+      // Expected when anonymous client reads staff-only tables under strict RLS
+      console.debug(`[Supabase] Query "${label}" restricted or errored:`, error.message);
+      return { ok: false, data: null };
+    }
+    return { ok: true, data };
   }
 
   private async tryHydrateFromSupabase(): Promise<void> {
-    if (!isSupabaseConfigured || !supabase || typeof window === 'undefined') return;
+    if (!this.isRemoteActive() || typeof window === 'undefined') return;
+    await this.refreshStateFromSupabase();
+  }
 
-    // Get restaurant ID from in-memory cache or seed state
-    let restId = this.currentRestaurantId;
-    if (!restId) {
-      restId = this.state.restaurants[0]?.id;
-    }
-
+  /**
+   * Hydrates a QR client's scoped view via the token-validated SECURITY DEFINER RPC.
+   * Safe for unauthenticated guests even when direct anon SELECT on tables/sessions/orders is denied.
+   */
+  public async hydrateQrTable(qrToken: string, emitBroadcast = true): Promise<boolean> {
+    if (!this.isRemoteActive() || !qrToken) return false;
+    this.currentQrToken = qrToken;
     try {
-      // Load public data (accessible to anon via RLS policies)
-      const { data: cats, error: cErr } = await supabase.from('categories').select('*');
-      const { data: prods, error: prErr } = await supabase.from('products').select('*');
+      const { data, error } = await supabase!.rpc('get_qr_table_context', {
+        p_qr_token: qrToken
+      });
+      if (error || !data) {
+        console.warn('[Supabase] get_qr_table_context failed:', error?.message || 'not found');
+        return false;
+      }
 
-      // Load restaurant (may require auth — fall back to restaurant_users for ID)
-      let restaurantsData: Restaurant[] = [];
-      if (restId) {
-        const { data: rests, error: rErr } = await supabase.from('restaurants').select('*').eq('id', restId);
-        if (!rErr && rests) {
-          restaurantsData = rests as Restaurant[];
-        } else {
-          console.warn('[Supabase] Cannot read restaurants table (missing GRANT). Using fallback.');
+      const payload = data as {
+        restaurant?: Restaurant;
+        table?: TableItem;
+        session?: TableSession | null;
+        orders?: (Order & { items?: OrderItem[] })[];
+        categories?: Category[];
+        products?: Product[];
+      };
+
+      if (payload.restaurant) {
+        this.currentRestaurantId = payload.restaurant.id;
+        this.upsertLocalItem(this.state.restaurants, payload.restaurant);
+      }
+
+      if (payload.table) {
+        this.upsertLocalItem(this.state.tables, payload.table);
+      }
+
+      if (Array.isArray(payload.categories)) {
+        const restId = payload.restaurant?.id;
+        if (restId) {
+          this.state.categories = this.state.categories.filter((c) => c.restaurant_id !== restId);
+        }
+        this.state.categories.push(...payload.categories);
+      }
+
+      if (Array.isArray(payload.products)) {
+        const restId = payload.restaurant?.id;
+        if (restId) {
+          this.state.products = this.state.products.filter((p) => p.restaurant_id !== restId);
+        }
+        this.state.products.push(...payload.products);
+      }
+
+      if (payload.table) {
+        // Clear stale active session for this table before applying authoritative server state
+        this.state.tableSessions = this.state.tableSessions.filter(
+          (s) =>
+            !(
+              s.table_id === payload.table!.id &&
+              ['OPEN', 'ADDITION_REQUESTED', 'PAYMENT_PENDING'].includes(s.status)
+            )
+        );
+        if (payload.session) {
+          this.upsertLocalItem(this.state.tableSessions, payload.session);
         }
       }
 
-      // Load protected data (requires auth session)
-      let tablesData: TableItem[] = [];
-      let sessionsData: TableSession[] = [];
-      let ordersData: Order[] = [];
-      let orderItemsData: OrderItem[] = [];
-      let paymentsData: Payment[] = [];
-      let serviceReqsData: ServiceRequest[] = [];
-      let notifsData: AppNotification[] = [];
-      let profilesData: Profile[] = [];
-      let restUsersData: any[] = [];
-      let serverAssignsData: ServerTableAssignment[] = [];
+      if (payload.session && Array.isArray(payload.orders)) {
+        const sessOrderIds = new Set(payload.orders.map((o) => o.id));
+        this.state.orders = this.state.orders.filter(
+          (o) => o.session_id !== payload.session!.id && !sessOrderIds.has(o.id)
+        );
+        this.state.orderItems = this.state.orderItems.filter((it) => !sessOrderIds.has(it.order_id));
 
-      const getSettledData = <T,>(result: PromiseSettledResult<any>): T => {
-        if (result.status === 'fulfilled') {
-          return result.value?.data || [] as T;
+        for (const ord of payload.orders) {
+          const { items, ...orderRow } = ord;
+          this.state.orders.push(orderRow as Order);
+          if (Array.isArray(items)) {
+            this.state.orderItems.push(...items);
+          }
         }
-        return [] as T;
-      };
-
-      if (restId) {
-        const results = await Promise.allSettled([
-          supabase.from('tables').select('*').eq('restaurant_id', restId),
-          supabase.from('table_sessions').select('*').eq('restaurant_id', restId),
-          supabase.from('orders').select('*').eq('restaurant_id', restId),
-          supabase.from('order_items').select('*'),
-          supabase.from('payments').select('*').eq('restaurant_id', restId),
-          supabase.from('service_requests').select('*').eq('restaurant_id', restId),
-          supabase.from('notifications').select('*').eq('restaurant_id', restId),
-          supabase.from('profiles').select('*'),
-          supabase.from('restaurant_users').select('*').eq('restaurant_id', restId),
-          supabase.from('server_table_assignments').select('*').eq('restaurant_id', restId),
-        ]);
-
-        tablesData = getSettledData<TableItem[]>(results[0]);
-        sessionsData = getSettledData<TableSession[]>(results[1]);
-        ordersData = getSettledData<Order[]>(results[2]);
-        orderItemsData = getSettledData<OrderItem[]>(results[3]);
-        paymentsData = getSettledData<Payment[]>(results[4]);
-        serviceReqsData = getSettledData<ServiceRequest[]>(results[5]);
-        notifsData = getSettledData<AppNotification[]>(results[6]);
-        profilesData = getSettledData<Profile[]>(results[7]);
-        restUsersData = getSettledData<any[]>(results[8]);
-        serverAssignsData = getSettledData<ServerTableAssignment[]>(results[9]);
       }
 
-      // Merge with existing state, replacing what we successfully loaded
-      this.state = {
-        restaurants: restaurantsData.length > 0 ? restaurantsData : this.state.restaurants,
-        profiles: profilesData.length > 0 ? (profilesData as Profile[]) : this.state.profiles,
-        restaurantUsers: restUsersData as any[],
-        tables: tablesData as TableItem[],
-        tableSessions: sessionsData as TableSession[],
-        serverAssignments: serverAssignsData as ServerTableAssignment[],
-        categories: cats as Category[],
-        products: prods as Product[],
-        orders: ordersData as Order[],
-        orderItems: orderItemsData as OrderItem[],
-        payments: paymentsData as Payment[],
-        serviceRequests: serviceReqsData as ServiceRequest[],
-        notifications: notifsData as AppNotification[],
-        auditLogs: this.state.auditLogs,
-        counters: this.state.counters,
-      };
-
-       console.log('[Supabase] State hydrated from database — Supabase is primary source');
-      broadcastEvent('SESSION_UPDATED', { source: 'supabase_hydration' });
-      broadcastEvent('TABLE_STATUS_CHANGED', {});
-      broadcastEvent('MENU_UPDATED', {});
+      if (emitBroadcast) {
+        broadcastEvent('SESSION_UPDATED', payload.session || {});
+        broadcastEvent('TABLE_STATUS_CHANGED', payload.table || {});
+        broadcastEvent('MENU_UPDATED', {});
+      }
+      return true;
     } catch (e) {
-      console.warn('[Supabase] Hydration failed, using in-memory seed state', e);
+      console.warn('[Supabase] hydrateQrTable failed:', e);
+      return false;
+    }
+  }
+
+  private upsertLocalItem<T extends { id: string }>(collection: T[], item: T) {
+    const idx = collection.findIndex((x) => x.id === item.id);
+    if (idx >= 0) {
+      collection[idx] = item;
+    } else {
+      collection.push(item);
     }
   }
 
@@ -278,12 +347,22 @@ class DatabaseEngine {
       service_requests: 'SERVICE_REQUESTED',
       notifications: 'NOTIFICATION_CREATED',
       tables: 'TABLE_STATUS_CHANGED',
+      categories: 'MENU_UPDATED',
+      products: 'MENU_UPDATED',
     };
 
     Object.entries(tableMap).forEach(([tbl, eventType]) => {
-      const channel = supabase!.channel(`public:${tbl}`)
+      const channel = supabase!
+        .channel(`public:${tbl}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: tbl }, async (payload) => {
-          await this.refreshStateFromSupabase();
+          const sessionRes = await supabase!.auth.getSession();
+          if (sessionRes.data?.session) {
+            await this.refreshStateFromSupabase();
+          } else if (this.currentQrToken) {
+            await this.hydrateQrTable(this.currentQrToken, false);
+          } else {
+            await this.refreshStateFromSupabase();
+          }
           broadcastEvent(eventType, payload.new || payload);
         })
         .subscribe();
@@ -291,67 +370,103 @@ class DatabaseEngine {
     });
   }
 
-  private async refreshStateFromSupabase(): Promise<void> {
-    if (!isSupabaseConfigured || !supabase) return;
-    let restId = this.currentRestaurantId;
-    if (!restId) {
-      restId = this.state.restaurants[0]?.id;
-    }
+  public async refreshStateFromSupabase(): Promise<void> {
+    if (!this.isRemoteActive() || this.isRefreshing) return;
+    const restId = this.currentRestaurantId || this.state.restaurants[0]?.id;
     if (!restId) return;
+
+    this.isRefreshing = true;
     try {
+      const { data: sessionData } = await supabase!.auth.getSession();
+      if (!sessionData?.session) {
+        // Unauthenticated QR clients hydrate via get_qr_table_context(qrToken) RPC
+        // rather than querying RLS-protected staff tables directly.
+        return;
+      }
+
       const results = await Promise.allSettled([
-        supabase.from('tables').select('*').eq('restaurant_id', restId),
-        supabase.from('table_sessions').select('*').eq('restaurant_id', restId),
-        supabase.from('orders').select('*').eq('restaurant_id', restId),
-        supabase.from('order_items').select('*'),
-        supabase.from('payments').select('*').eq('restaurant_id', restId),
-        supabase.from('service_requests').select('*').eq('restaurant_id', restId),
-        supabase.from('notifications').select('*').eq('restaurant_id', restId),
-        supabase.from('categories').select('*'),
-        supabase.from('products').select('*'),
-        supabase.from('profiles').select('*'),
-        supabase.from('restaurant_users').select('*').eq('restaurant_id', restId),
-        supabase.from('server_table_assignments').select('*').eq('restaurant_id', restId),
+        supabase!.from('restaurants').select('*').eq('id', restId),
+        supabase!.from('tables').select('*').eq('restaurant_id', restId),
+        supabase!.from('table_sessions').select('*').eq('restaurant_id', restId),
+        supabase!.from('orders').select('*').eq('restaurant_id', restId),
+        supabase!.from('payments').select('*').eq('restaurant_id', restId),
+        supabase!.from('service_requests').select('*').eq('restaurant_id', restId),
+        supabase!.from('notifications').select('*').eq('restaurant_id', restId),
+        supabase!.from('categories').select('*').eq('restaurant_id', restId),
+        supabase!.from('products').select('*').eq('restaurant_id', restId),
+        supabase!.from('restaurant_users').select('*').eq('restaurant_id', restId),
+        supabase!.from('server_table_assignments').select('*').eq('restaurant_id', restId),
+        supabase!.from('audit_logs').select('*').eq('restaurant_id', restId).order('created_at', { ascending: false }).limit(200),
       ]);
 
-      const getSettledData = <T,>(result: PromiseSettledResult<any>): T => {
-        if (result.status === 'fulfilled') {
-          return result.value?.data || [] as T;
+      const rests = this.unwrapResult<Restaurant[]>(results[0], 'restaurants');
+      const tables = this.unwrapResult<TableItem[]>(results[1], 'tables');
+      const sessions = this.unwrapResult<TableSession[]>(results[2], 'table_sessions');
+      const orders = this.unwrapResult<Order[]>(results[3], 'orders');
+      const payments = this.unwrapResult<Payment[]>(results[4], 'payments');
+      const serviceReqs = this.unwrapResult<ServiceRequest[]>(results[5], 'service_requests');
+      const notifs = this.unwrapResult<AppNotification[]>(results[6], 'notifications');
+      const cats = this.unwrapResult<Category[]>(results[7], 'categories');
+      const prods = this.unwrapResult<Product[]>(results[8], 'products');
+      const restUsers = this.unwrapResult<RestaurantUser[]>(results[9], 'restaurant_users');
+      const serverAssigns = this.unwrapResult<ServerTableAssignment[]>(results[10], 'server_table_assignments');
+      const auditLogs = this.unwrapResult<AuditLog[]>(results[11], 'audit_logs');
+
+      if (rests.ok && rests.data && rests.data.length > 0) this.state.restaurants = rests.data;
+      if (tables.ok && tables.data) this.state.tables = tables.data;
+      if (sessions.ok && sessions.data) this.state.tableSessions = sessions.data;
+      if (orders.ok && orders.data) {
+        this.state.orders = orders.data;
+        const orderIds = orders.data.map((o) => o.id);
+        if (orderIds.length > 0) {
+          const { data: itemsData, error: itemsErr } = await supabase!
+            .from('order_items')
+            .select('*')
+            .in('order_id', orderIds);
+          if (!itemsErr && itemsData) {
+            this.state.orderItems = itemsData as OrderItem[];
+          }
+        } else {
+          this.state.orderItems = [];
         }
-        return [] as T;
-      };
-
-      const tablesResult = getSettledData<TableItem[]>(results[0]);
-      const sessionsResult = getSettledData<TableSession[]>(results[1]);
-      const ordersResult = getSettledData<Order[]>(results[2]);
-      const orderItemsResult = getSettledData<OrderItem[]>(results[3]);
-      const paymentsResult = getSettledData<Payment[]>(results[4]);
-      const serviceReqsResult = getSettledData<ServiceRequest[]>(results[5]);
-      const notifsResult = getSettledData<AppNotification[]>(results[6]);
-      const catsResult = getSettledData<Category[]>(results[7]);
-      const prodsResult = getSettledData<Product[]>(results[8]);
-      const profilesResult = getSettledData<Profile[]>(results[9]);
-      const restUsersResult = getSettledData<any[]>(results[10]);
-      const serverAssignsResult = getSettledData<ServerTableAssignment[]>(results[11]);
-
-      if (tablesResult.length) this.state.tables = tablesResult;
-      if (sessionsResult.length) this.state.tableSessions = sessionsResult;
-      if (ordersResult.length) this.state.orders = ordersResult;
-      if (orderItemsResult.length) this.state.orderItems = orderItemsResult;
-      if (paymentsResult.length) this.state.payments = paymentsResult;
-      if (serviceReqsResult.length) this.state.serviceRequests = serviceReqsResult;
-      if (notifsResult.length) this.state.notifications = notifsResult;
-      if (catsResult.length) this.state.categories = catsResult;
-      if (prodsResult.length) this.state.products = prodsResult;
-      if (profilesResult.length) this.state.profiles = profilesResult;
-      if (restUsersResult.length) this.state.restaurantUsers = restUsersResult;
-      if (serverAssignsResult.length) this.state.serverAssignments = serverAssignsResult;
-
-      if (typeof window !== 'undefined') {
-        this.syncToSupabase();
       }
+      if (payments.ok && payments.data) this.state.payments = payments.data;
+      if (serviceReqs.ok && serviceReqs.data) this.state.serviceRequests = serviceReqs.data;
+      if (notifs.ok && notifs.data) this.state.notifications = notifs.data;
+      if (cats.ok && cats.data) this.state.categories = cats.data;
+      if (prods.ok && prods.data) this.state.products = prods.data;
+      if (restUsers.ok && restUsers.data) {
+        this.state.restaurantUsers = restUsers.data;
+        const userIds = restUsers.data.map((ru) => ru.user_id);
+        if (userIds.length > 0) {
+          const { data: profData, error: profErr } = await supabase!
+            .from('profiles')
+            .select('*')
+            .in('id', userIds);
+          if (!profErr && profData) {
+            this.state.profiles = profData as Profile[];
+          }
+        }
+      }
+      if (serverAssigns.ok && serverAssigns.data) this.state.serverAssignments = serverAssigns.data;
+      if (auditLogs.ok && auditLogs.data) this.state.auditLogs = auditLogs.data;
+
+      // Sync counters above existing sequence numbers so local optimistic numbers stay monotonic
+      const maxOrderNum = this.state.orders.reduce((max, o) => {
+        const parsed = parseInt(o.order_number, 10);
+        return Number.isFinite(parsed) && parsed > max ? parsed : max;
+      }, 0);
+      if (maxOrderNum >= this.state.counters.orderSeq) {
+        this.state.counters.orderSeq = maxOrderNum + 1;
+      }
+
+      broadcastEvent('SESSION_UPDATED', { source: 'supabase_hydration' });
+      broadcastEvent('TABLE_STATUS_CHANGED', {});
+      broadcastEvent('MENU_UPDATED', {});
     } catch (e) {
-      console.warn('[Supabase] Realtime refresh failed', e);
+      console.warn('[Supabase] Refresh failed, preserving local cache', e);
+    } finally {
+      this.isRefreshing = false;
     }
   }
 
@@ -360,13 +475,23 @@ class DatabaseEngine {
     this.realtimeChannels = [];
   }
 
-  public resetToSeed(): DbState {
-    this.state = JSON.parse(JSON.stringify(EMPTY_STATE));
+  public resetToSeed(options?: { testMode?: boolean }): DbState {
+    if (options?.testMode !== undefined) {
+      this.testMode = options.testMode;
+    }
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+      try {
+        window.localStorage.removeItem(DEMO_STORAGE_KEY);
+      } catch {}
+    }
+    this.state = cloneSeedState();
     this.currentRestaurantId = null;
-    this.saveState(this.state);
+    this.currentQrToken = null;
     broadcastEvent('MENU_UPDATED', {});
     broadcastEvent('TABLE_STATUS_CHANGED', {});
-    setTimeout(() => this.tryHydrateFromSupabase(), 500);
+    if (this.isRemoteActive()) {
+      void this.tryHydrateFromSupabase();
+    }
     return this.state;
   }
 
@@ -374,8 +499,8 @@ class DatabaseEngine {
     return this.state;
   }
 
-  private persist() {
-    this.saveState(this.state);
+  private persistLocal() {
+    this.saveDemoLocalState();
   }
 
   private logAudit(
@@ -385,10 +510,11 @@ class DatabaseEngine {
     entityId?: string,
     details?: Record<string, unknown>,
     userId?: string,
-    userName?: string
+    userName?: string,
+    persistRemote = false
   ) {
     const entry: AuditLog = {
-      id: 'log-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       restaurant_id: restaurantId,
       user_id: userId || null,
       user_name: userName || (userId ? 'Staff' : 'Client QR'),
@@ -399,6 +525,9 @@ class DatabaseEngine {
       created_at: new Date().toISOString()
     };
     this.state.auditLogs.unshift(entry);
+    if (persistRemote && restaurantId) {
+      this.runRemote('audit_logs.insert', () => supabase!.from('audit_logs').insert(entry));
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -422,7 +551,9 @@ class DatabaseEngine {
 
   public setRestaurant(restaurantId: string): void {
     this.currentRestaurantId = restaurantId;
-    void this.tryHydrateFromSupabase();
+    if (this.isRemoteActive()) {
+      void this.tryHydrateFromSupabase();
+    }
   }
 
   public getProfileByUsername(username: string): Profile | undefined {
@@ -450,6 +581,12 @@ class DatabaseEngine {
 
   public createServerProfile(restaurantId: string, username: string, fullName: string, email: string): Profile {
     this.getState();
+    if (this.isRemoteActive()) {
+      throw new Error(
+        'En mode Supabase, les comptes du personnel doivent être créés via la page Inscription ou le tableau Supabase Auth.'
+      );
+    }
+
     const existing = this.state.profiles.find(
       (p) =>
         (p.username || '').toUpperCase() === username.trim().toUpperCase() ||
@@ -460,7 +597,7 @@ class DatabaseEngine {
     }
 
     const newProfile: Profile = {
-      id: 'srv-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       email: email.trim().toLowerCase(),
       full_name: fullName.trim(),
       username: username.trim().toUpperCase(),
@@ -472,7 +609,7 @@ class DatabaseEngine {
 
     this.state.profiles.push(newProfile);
     this.state.restaurantUsers.push({
-      id: 'ru-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       restaurant_id: restaurantId,
       user_id: newProfile.id,
       role: 'SERVER',
@@ -480,7 +617,7 @@ class DatabaseEngine {
     });
 
     this.logAudit(restaurantId, 'CREATE_SERVER', 'PROFILE', newProfile.id, { username, fullName });
-    this.persist();
+    this.persistLocal();
     return newProfile;
   }
 
@@ -491,11 +628,15 @@ class DatabaseEngine {
     const isMember = this.state.restaurantUsers.some(
       (ru) => ru.user_id === serverId && ru.restaurant_id === restaurantId
     );
-    if (!isMember) throw new Error('Ce profil n\'appartient pas à cet établissement');
+    if (!isMember) throw new Error("Ce profil n'appartient pas à cet établissement");
+
     p.is_active = !p.is_active;
     p.updated_at = new Date().toISOString();
-    this.logAudit(restaurantId, 'TOGGLE_SERVER_STATUS', 'PROFILE', serverId, { active: p.is_active });
-    this.persist();
+    this.runRemote('profiles.toggleActive', () =>
+      supabase!.from('profiles').update({ is_active: p.is_active, updated_at: p.updated_at }).eq('id', serverId)
+    );
+    this.logAudit(restaurantId, 'TOGGLE_SERVER_STATUS', 'PROFILE', serverId, { active: p.is_active }, undefined, undefined, true);
+    this.persistLocal();
     return p;
   }
 
@@ -503,11 +644,14 @@ class DatabaseEngine {
     this.getState();
     const p = this.state.profiles.find((prof) => prof.id === profileId);
     if (!p) throw new Error('Profil introuvable');
-    const { id, ...rest } = updates as Partial<Profile>;
-    Object.assign(p, rest, { updated_at: new Date().toISOString() });
+    const { id, role, ...safeUpdates } = updates as Partial<Profile>;
+    Object.assign(p, safeUpdates, { updated_at: new Date().toISOString() });
+    this.runRemote('profiles.update', () =>
+      supabase!.from('profiles').update({ ...safeUpdates, updated_at: p.updated_at }).eq('id', profileId)
+    );
     const restUser = this.state.restaurantUsers.find((ru) => ru.user_id === profileId);
-    this.logAudit(restUser?.restaurant_id || '', 'UPDATE_PROFILE', 'PROFILE', profileId, updates);
-    this.persist();
+    this.logAudit(restUser?.restaurant_id || '', 'UPDATE_PROFILE', 'PROFILE', profileId, safeUpdates, profileId, p.full_name, true);
+    this.persistLocal();
     return p;
   }
 
@@ -520,6 +664,10 @@ class DatabaseEngine {
 
   public getTableById(tableId: string): TableItem | undefined {
     return this.getState().tables.find((t) => t.id === tableId);
+  }
+
+  public getTableByToken(qrToken: string): TableItem | undefined {
+    return this.getState().tables.find((t) => t.qr_token === qrToken && t.is_active);
   }
 
   public getTableByNumber(restaurantId: string, tableNumber: string): TableItem | undefined {
@@ -538,7 +686,13 @@ class DatabaseEngine {
         existing.is_active = true;
         existing.zone = zone;
         existing.updated_at = new Date().toISOString();
-        this.persist();
+        this.runRemote('tables.reactivate', () =>
+          supabase!
+            .from('tables')
+            .update({ is_active: true, zone: existing.zone, updated_at: existing.updated_at })
+            .eq('id', existing.id)
+        );
+        this.persistLocal();
         broadcastEvent('TABLE_STATUS_CHANGED', existing);
         return existing;
       }
@@ -546,19 +700,21 @@ class DatabaseEngine {
     }
 
     const newTable: TableItem = {
-      id: 'tbl-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       restaurant_id: restaurantId,
       table_number: tableNumber.trim(),
       zone: zone.trim() || 'Salle Principale',
       status: 'AVAILABLE',
       is_active: true,
+      qr_token: generateUUID(),
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
 
     this.state.tables.push(newTable);
-    this.logAudit(restaurantId, 'CREATE_TABLE', 'TABLE', newTable.id, { tableNumber, zone });
-    this.persist();
+    this.runRemote('tables.insert', () => supabase!.from('tables').insert(newTable));
+    this.logAudit(restaurantId, 'CREATE_TABLE', 'TABLE', newTable.id, { tableNumber, zone }, undefined, undefined, true);
+    this.persistLocal();
     broadcastEvent('TABLE_STATUS_CHANGED', newTable);
     return newTable;
   }
@@ -571,8 +727,11 @@ class DatabaseEngine {
     delete safe.id;
     delete safe.restaurant_id;
     Object.assign(t, safe, { updated_at: new Date().toISOString() });
-    this.logAudit(t.restaurant_id, 'UPDATE_TABLE', 'TABLE', tableId, updates);
-    this.persist();
+    this.runRemote('tables.update', () =>
+      supabase!.from('tables').update({ ...safe, updated_at: t.updated_at }).eq('id', tableId)
+    );
+    this.logAudit(t.restaurant_id, 'UPDATE_TABLE', 'TABLE', tableId, safe, undefined, undefined, true);
+    this.persistLocal();
     broadcastEvent('TABLE_STATUS_CHANGED', t);
     return t;
   }
@@ -587,8 +746,9 @@ class DatabaseEngine {
     );
     if (hasActiveSession) throw new Error('Impossible de supprimer une table avec une session active');
     this.state.tables.splice(idx, 1);
-    this.logAudit(t.restaurant_id, 'DELETE_TABLE', 'TABLE', tableId, {});
-    this.persist();
+    this.runRemote('tables.delete', () => supabase!.from('tables').delete().eq('id', tableId));
+    this.logAudit(t.restaurant_id, 'DELETE_TABLE', 'TABLE', tableId, {}, undefined, undefined, true);
+    this.persistLocal();
     broadcastEvent('TABLE_STATUS_CHANGED', t);
   }
 
@@ -600,23 +760,36 @@ class DatabaseEngine {
 
   public setServerTableAssignments(restaurantId: string, serverId: string, tableIds: string[]) {
     this.getState();
-    // Remove existing assignments for this server
     this.state.serverAssignments = this.state.serverAssignments.filter(
       (a) => a.server_id !== serverId
     );
-    // Add new assignments
-    tableIds.forEach((tableId) => {
-      this.state.serverAssignments.push({
-        id: 'sa-' + Math.random().toString(36).substring(2, 9),
-        restaurant_id: restaurantId,
-        server_id: serverId,
-        table_id: tableId,
-        assigned_at: new Date().toISOString()
-      });
-    });
+    const newAssignments: ServerTableAssignment[] = tableIds.map((tableId) => ({
+      id: generateUUID(),
+      restaurant_id: restaurantId,
+      server_id: serverId,
+      table_id: tableId,
+      assigned_at: new Date().toISOString()
+    }));
+    this.state.serverAssignments.push(...newAssignments);
 
-    this.logAudit(restaurantId, 'ASSIGN_TABLES', 'SERVER_ASSIGNMENT', serverId, { tableCount: tableIds.length, tableIds });
-    this.persist();
+    if (this.isRemoteActive()) {
+      this.runRemote('server_table_assignments.replace', async () => {
+        const del = await supabase!
+          .from('server_table_assignments')
+          .delete()
+          .eq('restaurant_id', restaurantId)
+          .eq('server_id', serverId);
+        if (del.error) return del;
+        if (newAssignments.length === 0) return { data: [], error: null };
+        return supabase!.from('server_table_assignments').insert(newAssignments);
+      });
+    }
+
+    this.logAudit(restaurantId, 'ASSIGN_TABLES', 'SERVER_ASSIGNMENT', serverId, {
+      tableCount: tableIds.length,
+      tableIds
+    }, undefined, undefined, true);
+    this.persistLocal();
     broadcastEvent('TABLE_STATUS_CHANGED', {});
   }
 
@@ -646,18 +819,16 @@ class DatabaseEngine {
       throw new Error("Table inexistante ou n'appartenant pas à cet établissement");
     }
 
-    // Check if an open/active session already exists
     const existing = this.getActiveSession(tableId);
     if (existing) {
       return existing;
     }
 
-    // Open a new session
     this.state.counters.sessionSeq += 1;
     const sessionCode = `SES-2026-${String(this.state.counters.sessionSeq).padStart(6, '0')}`;
 
     const newSession: TableSession = {
-      id: 'ses-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       restaurant_id: restaurantId,
       table_id: tableId,
       session_code: sessionCode,
@@ -670,17 +841,35 @@ class DatabaseEngine {
     };
 
     this.state.tableSessions.push(newSession);
-
-    // CRITICAL: Table MUST become OCCUPIED immediately
     table.status = 'OCCUPIED';
     table.updated_at = new Date().toISOString();
 
-    this.logAudit(restaurantId, 'OPEN_SESSION', 'TABLE_SESSION', newSession.id, {
-      sessionCode,
-      tableNumber: table.table_number
-    });
+    if (this.isRemoteActive() && table.qr_token) {
+      this.runRemote('rpc.open_qr_table_session', async () => {
+        const res = await supabase!.rpc('open_qr_table_session', {
+          p_qr_token: table.qr_token,
+          p_session_id: newSession.id,
+          p_session_code: newSession.session_code
+        });
+        if (!res.error && res.data) {
+          const authoritative = res.data as TableSession;
+          // Reconcile if another guest already opened an active session on the server
+          this.state.tableSessions = this.state.tableSessions.filter(
+            (s) => s.id !== newSession.id && s.id !== authoritative.id
+          );
+          this.state.tableSessions.push(authoritative);
+          broadcastEvent('SESSION_UPDATED', authoritative);
+        }
+        return res;
+      });
+    } else {
+      this.logAudit(restaurantId, 'OPEN_SESSION', 'TABLE_SESSION', newSession.id, {
+        sessionCode,
+        tableNumber: table.table_number
+      });
+    }
 
-    this.persist();
+    this.persistLocal();
     broadcastEvent('SESSION_UPDATED', newSession);
     broadcastEvent('TABLE_STATUS_CHANGED', table);
     return newSession;
@@ -743,26 +932,25 @@ class DatabaseEngine {
       throw new Error('Impossible de commander sur une session fermée ou inexistante.');
     }
     if (session.restaurant_id !== restaurantId) {
-      throw new Error('Cette session n\'appartient pas à cet établissement');
+      throw new Error("Cette session n'appartient pas à cet établissement");
     }
 
     const table = this.state.tables.find((t) => t.id === tableId);
     if (!table) throw new Error('Table invalide');
     if (table.restaurant_id !== restaurantId) {
-      throw new Error('Cette table n\'appartient pas à cet établissement');
+      throw new Error("Cette table n'appartient pas à cet établissement");
     }
 
     if (itemsToOrder.length === 0) {
       throw new Error('Le panier est vide.');
     }
 
-    // Verify product availability and calculate subtotal
     let subtotal = 0;
     const orderItemsToCreate: OrderItem[] = [];
-    const orderId = 'ord-' + Math.random().toString(36).substring(2, 9);
+    const orderId = generateUUID();
 
     for (const item of itemsToOrder) {
-      const prod = this.state.products.find((p) => p.id === item.productId);
+      const prod = this.state.products.find((p) => p.id === item.productId && p.restaurant_id === restaurantId);
       if (!prod) {
         throw new Error(`Produit introuvable (ID: ${item.productId})`);
       }
@@ -777,7 +965,7 @@ class DatabaseEngine {
       subtotal += itemTotal;
 
       orderItemsToCreate.push({
-        id: 'oit-' + Math.random().toString(36).substring(2, 9),
+        id: generateUUID(),
         order_id: orderId,
         product_id: prod.id,
         product_name: prod.name,
@@ -809,13 +997,10 @@ class DatabaseEngine {
 
     this.state.orders.push(newOrder);
     this.state.orderItems.push(...orderItemsToCreate);
-
-    // Recalculate session total
     this.recalculateSessionTotal(sessionId);
 
-    // Create immediate Realtime Notification for server
     const notif: AppNotification = {
-      id: 'notif-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       restaurant_id: restaurantId,
       table_id: tableId,
       title: 'Nouvelle commande',
@@ -826,14 +1011,34 @@ class DatabaseEngine {
     };
     this.state.notifications.unshift(notif);
 
-    this.logAudit(restaurantId, 'CREATE_ORDER', 'ORDER', orderId, {
-      orderNumber,
-      tableNumber: table.table_number,
-      total: newOrder.total,
-      itemCount: orderItemsToCreate.length
-    });
+    if (this.isRemoteActive() && table.qr_token) {
+      this.runRemote('rpc.place_qr_order', async () => {
+        const res = await supabase!.rpc('place_qr_order', {
+          p_qr_token: table.qr_token,
+          p_items: itemsToOrder.map((it) => ({
+            product_id: it.productId,
+            quantity: it.quantity,
+            notes: it.notes || null
+          })),
+          p_notes: customerNotes || null,
+          p_order_id: orderId,
+          p_order_number: orderNumber
+        });
+        if (!res.error && table.qr_token) {
+          void this.hydrateQrTable(table.qr_token);
+        }
+        return res;
+      });
+    } else {
+      this.logAudit(restaurantId, 'CREATE_ORDER', 'ORDER', orderId, {
+        orderNumber,
+        tableNumber: table.table_number,
+        total: newOrder.total,
+        itemCount: orderItemsToCreate.length
+      });
+    }
 
-    this.persist();
+    this.persistLocal();
 
     const fullOrder = { ...newOrder, items: orderItemsToCreate };
     broadcastEvent('ORDER_CREATED', fullOrder);
@@ -854,14 +1059,28 @@ class DatabaseEngine {
     order.pos_status = 'TRANSMITTED';
     order.updated_at = new Date().toISOString();
 
-    this.logAudit(order.restaurant_id, 'TRANSMIT_TO_POS', 'ORDER', orderId, {
-      orderNumber: order.order_number,
-      serverId,
-      serverName,
-      timestamp: order.pos_transmitted_at
-    }, serverId, serverName);
+    if (this.isRemoteActive()) {
+      this.runRemote('rpc.staff_transmit_order_to_pos', () =>
+        supabase!.rpc('staff_transmit_order_to_pos', { p_order_id: orderId })
+      );
+    } else {
+      this.logAudit(
+        order.restaurant_id,
+        'TRANSMIT_TO_POS',
+        'ORDER',
+        orderId,
+        {
+          orderNumber: order.order_number,
+          serverId,
+          serverName,
+          timestamp: order.pos_transmitted_at
+        },
+        serverId,
+        serverName
+      );
+    }
 
-    this.persist();
+    this.persistLocal();
     broadcastEvent('ORDER_UPDATED', order);
     return order;
   }
@@ -878,12 +1097,29 @@ class DatabaseEngine {
       this.recalculateSessionTotal(order.session_id);
     }
 
-    this.logAudit(order.restaurant_id, 'UPDATE_ORDER_STATUS', 'ORDER', orderId, {
-      orderNumber: order.order_number,
-      status
-    }, actorId, actorName);
+    if (this.isRemoteActive()) {
+      this.runRemote('rpc.staff_update_order_status', () =>
+        supabase!.rpc('staff_update_order_status', {
+          p_order_id: orderId,
+          p_status: status
+        })
+      );
+    } else {
+      this.logAudit(
+        order.restaurant_id,
+        'UPDATE_ORDER_STATUS',
+        'ORDER',
+        orderId,
+        {
+          orderNumber: order.order_number,
+          status
+        },
+        actorId,
+        actorName
+      );
+    }
 
-    this.persist();
+    this.persistLocal();
     broadcastEvent('ORDER_UPDATED', order);
     return order;
   }
@@ -937,7 +1173,7 @@ class DatabaseEngine {
     }
 
     const notif: AppNotification = {
-      id: 'notif-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       restaurant_id: session.restaurant_id,
       table_id: session.table_id,
       title: 'Addition demandée',
@@ -948,27 +1184,39 @@ class DatabaseEngine {
     };
     this.state.notifications.unshift(notif);
 
-    this.logAudit(session.restaurant_id, 'REQUEST_BILL', 'TABLE_SESSION', sessionId, {
-      total: session.total_amount,
-      tableNumber: table?.table_number
-    });
+    if (this.isRemoteActive() && table?.qr_token) {
+      this.runRemote('rpc.request_qr_bill', () =>
+        supabase!.rpc('request_qr_bill', { p_qr_token: table.qr_token })
+      );
+    } else {
+      this.logAudit(session.restaurant_id, 'REQUEST_BILL', 'TABLE_SESSION', sessionId, {
+        total: session.total_amount,
+        tableNumber: table?.table_number
+      });
+    }
 
-    this.persist();
+    this.persistLocal();
     broadcastEvent('SESSION_UPDATED', session);
     broadcastEvent('TABLE_STATUS_CHANGED', table);
     broadcastEvent('NOTIFICATION_CREATED', notif);
     return session;
   }
 
-  public createServiceRequest(tableId: string, restaurantId: string, type: ServiceRequestType, sessionId?: string): ServiceRequest {
+  public createServiceRequest(
+    tableId: string,
+    restaurantId: string,
+    type: ServiceRequestType,
+    sessionId?: string
+  ): ServiceRequest {
     this.getState();
     const table = this.state.tables.find((t) => t.id === tableId);
     if (!table) throw new Error('Table introuvable');
     if (table.restaurant_id !== restaurantId) {
-      throw new Error('Cette table n\'appartient pas à cet établissement');
+      throw new Error("Cette table n'appartient pas à cet établissement");
     }
+
     const req: ServiceRequest = {
-      id: 'sr-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       restaurant_id: restaurantId,
       table_id: tableId,
       session_id: sessionId || null,
@@ -990,19 +1238,32 @@ class DatabaseEngine {
     };
 
     const notif: AppNotification = {
-      id: 'notif-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       restaurant_id: restaurantId,
       table_id: tableId,
       title: titleMap[type] || 'Appel Table',
-      message: `${titleMap[type]} — Table ${table?.table_number || '?'}`,
+      message: `${titleMap[type]} — Table ${table.table_number || '?'}`,
       type: 'CALL_SERVER',
       is_read: false,
       created_at: new Date().toISOString()
     };
     this.state.notifications.unshift(notif);
 
-    this.logAudit(restaurantId, 'SERVICE_REQUEST', 'SERVICE_REQUEST', req.id, { type, tableNumber: table?.table_number });
-    this.persist();
+    if (this.isRemoteActive() && table.qr_token) {
+      this.runRemote('rpc.create_qr_service_request', () =>
+        supabase!.rpc('create_qr_service_request', {
+          p_qr_token: table.qr_token,
+          p_type: type
+        })
+      );
+    } else {
+      this.logAudit(restaurantId, 'SERVICE_REQUEST', 'SERVICE_REQUEST', req.id, {
+        type,
+        tableNumber: table.table_number
+      });
+    }
+
+    this.persistLocal();
 
     broadcastEvent('SERVICE_REQUESTED', req);
     broadcastEvent('NOTIFICATION_CREATED', notif);
@@ -1018,8 +1279,15 @@ class DatabaseEngine {
     req.resolved_by = resolvedBy;
     req.resolved_at = new Date().toISOString();
 
-    this.logAudit(req.restaurant_id, 'RESOLVE_SERVICE_REQUEST', 'SERVICE_REQUEST', requestId, {}, resolvedBy, resolvedByName);
-    this.persist();
+    if (this.isRemoteActive()) {
+      this.runRemote('rpc.staff_resolve_service_request', () =>
+        supabase!.rpc('staff_resolve_service_request', { p_request_id: requestId })
+      );
+    } else {
+      this.logAudit(req.restaurant_id, 'RESOLVE_SERVICE_REQUEST', 'SERVICE_REQUEST', requestId, {}, resolvedBy, resolvedByName);
+    }
+
+    this.persistLocal();
     broadcastEvent('SERVICE_REQUESTED', req);
     return req;
   }
@@ -1048,7 +1316,7 @@ class DatabaseEngine {
     const paymentAmount = session.total_amount;
 
     const payment: Payment = {
-      id: 'pay-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       restaurant_id: session.restaurant_id,
       session_id: sessionId,
       table_id: session.table_id,
@@ -1062,18 +1330,15 @@ class DatabaseEngine {
     };
 
     this.state.payments.unshift(payment);
-
-    // State transition: PAID -> CLOSED
     session.status = 'CLOSED';
     session.closed_at = new Date().toISOString();
     session.updated_at = new Date().toISOString();
 
-    // Table status transition: table becomes AVAILABLE!
     table.status = 'AVAILABLE';
     table.updated_at = new Date().toISOString();
 
     const notif: AppNotification = {
-      id: 'notif-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       restaurant_id: session.restaurant_id,
       table_id: table.id,
       title: 'Paiement confirmé & Table libérée',
@@ -1084,23 +1349,33 @@ class DatabaseEngine {
     };
     this.state.notifications.unshift(notif);
 
-    this.logAudit(
-      session.restaurant_id,
-      'PAYMENT_CONFIRMED',
-      'PAYMENT',
-      payment.id,
-      {
-        sessionCode: session.session_code,
-        tableNumber: table.table_number,
-        amount: paymentAmount,
-        method,
-        confirmedBy: confirmedByName
-      },
-      confirmedBy,
-      confirmedByName
-    );
+    if (this.isRemoteActive()) {
+      this.runRemote('rpc.staff_confirm_payment', () =>
+        supabase!.rpc('staff_confirm_payment', {
+          p_session_id: sessionId,
+          p_method: method,
+          p_notes: notes || null
+        })
+      );
+    } else {
+      this.logAudit(
+        session.restaurant_id,
+        'PAYMENT_CONFIRMED',
+        'PAYMENT',
+        payment.id,
+        {
+          sessionCode: session.session_code,
+          tableNumber: table.table_number,
+          amount: paymentAmount,
+          method,
+          confirmedBy: confirmedByName
+        },
+        confirmedBy,
+        confirmedByName
+      );
+    }
 
-    this.persist();
+    this.persistLocal();
     broadcastEvent('PAYMENT_PROCESSED', payment);
     broadcastEvent('SESSION_UPDATED', session);
     broadcastEvent('TABLE_STATUS_CHANGED', table);
@@ -1136,7 +1411,7 @@ class DatabaseEngine {
   public createCategory(restaurantId: string, name: string, icon?: string): Category {
     this.getState();
     const newCat: Category = {
-      id: 'cat-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       restaurant_id: restaurantId,
       name: name.trim(),
       icon: icon || 'Utensils',
@@ -1145,8 +1420,9 @@ class DatabaseEngine {
       created_at: new Date().toISOString()
     };
     this.state.categories.push(newCat);
-    this.logAudit(restaurantId, 'CREATE_CATEGORY', 'CATEGORY', newCat.id, { name });
-    this.persist();
+    this.runRemote('categories.insert', () => supabase!.from('categories').insert(newCat));
+    this.logAudit(restaurantId, 'CREATE_CATEGORY', 'CATEGORY', newCat.id, { name }, undefined, undefined, true);
+    this.persistLocal();
     broadcastEvent('MENU_UPDATED', newCat);
     return newCat;
   }
@@ -1159,8 +1435,9 @@ class DatabaseEngine {
     delete safe.id;
     delete safe.restaurant_id;
     Object.assign(c, safe);
-    this.logAudit(c.restaurant_id, 'UPDATE_CATEGORY', 'CATEGORY', categoryId, updates);
-    this.persist();
+    this.runRemote('categories.update', () => supabase!.from('categories').update(safe).eq('id', categoryId));
+    this.logAudit(c.restaurant_id, 'UPDATE_CATEGORY', 'CATEGORY', categoryId, safe, undefined, undefined, true);
+    this.persistLocal();
     broadcastEvent('MENU_UPDATED', c);
     return c;
   }
@@ -1173,23 +1450,31 @@ class DatabaseEngine {
     if (hasProducts) throw new Error('Impossible de supprimer une catégorie contenant des produits');
     const c = this.state.categories[idx];
     this.state.categories.splice(idx, 1);
-    this.logAudit(c.restaurant_id, 'DELETE_CATEGORY', 'CATEGORY', categoryId, {});
-    this.persist();
+    this.runRemote('categories.delete', () => supabase!.from('categories').delete().eq('id', categoryId));
+    this.logAudit(c.restaurant_id, 'DELETE_CATEGORY', 'CATEGORY', categoryId, {}, undefined, undefined, true);
+    this.persistLocal();
     broadcastEvent('MENU_UPDATED', c);
   }
 
-  public createProduct(restaurantId: string, productData: Omit<Product, 'id' | 'created_at' | 'updated_at' | 'restaurant_id'>): Product {
+  public createProduct(
+    restaurantId: string,
+    productData: Omit<Product, 'id' | 'created_at' | 'updated_at' | 'restaurant_id'>
+  ): Product {
     this.getState();
     const newProduct: Product = {
       ...productData,
       restaurant_id: restaurantId,
-      id: 'p-' + Math.random().toString(36).substring(2, 9),
+      id: generateUUID(),
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
     this.state.products.push(newProduct);
-    this.logAudit(restaurantId, 'CREATE_PRODUCT', 'PRODUCT', newProduct.id, { name: newProduct.name, price: newProduct.price });
-    this.persist();
+    this.runRemote('products.insert', () => supabase!.from('products').insert(newProduct));
+    this.logAudit(restaurantId, 'CREATE_PRODUCT', 'PRODUCT', newProduct.id, {
+      name: newProduct.name,
+      price: newProduct.price
+    }, undefined, undefined, true);
+    this.persistLocal();
     broadcastEvent('MENU_UPDATED', newProduct);
     return newProduct;
   }
@@ -1206,8 +1491,11 @@ class DatabaseEngine {
     delete safe.id;
     delete safe.restaurant_id;
     Object.assign(p, safe, { updated_at: new Date().toISOString() });
-    this.logAudit(p.restaurant_id, 'UPDATE_PRODUCT', 'PRODUCT', productId, updates);
-    this.persist();
+    this.runRemote('products.update', () =>
+      supabase!.from('products').update({ ...safe, updated_at: p.updated_at }).eq('id', productId)
+    );
+    this.logAudit(p.restaurant_id, 'UPDATE_PRODUCT', 'PRODUCT', productId, safe, undefined, undefined, true);
+    this.persistLocal();
     broadcastEvent('MENU_UPDATED', p);
     return p;
   }
@@ -1218,8 +1506,13 @@ class DatabaseEngine {
     if (!p) throw new Error('Produit introuvable');
     p.available = !p.available;
     p.updated_at = new Date().toISOString();
-    this.logAudit(p.restaurant_id, 'TOGGLE_PRODUCT_AVAILABILITY', 'PRODUCT', productId, { available: p.available });
-    this.persist();
+    this.runRemote('products.toggleAvailability', () =>
+      supabase!.from('products').update({ available: p.available, updated_at: p.updated_at }).eq('id', productId)
+    );
+    this.logAudit(p.restaurant_id, 'TOGGLE_PRODUCT_AVAILABILITY', 'PRODUCT', productId, {
+      available: p.available
+    }, undefined, undefined, true);
+    this.persistLocal();
     broadcastEvent('MENU_UPDATED', p);
     return p;
   }
@@ -1232,8 +1525,9 @@ class DatabaseEngine {
     if (activeOrder) throw new Error('Impossible de supprimer un produit référencé par des commandes');
     const p = this.state.products[idx];
     this.state.products.splice(idx, 1);
-    this.logAudit(p.restaurant_id, 'DELETE_PRODUCT', 'PRODUCT', productId, { name: p.name });
-    this.persist();
+    this.runRemote('products.delete', () => supabase!.from('products').delete().eq('id', productId));
+    this.logAudit(p.restaurant_id, 'DELETE_PRODUCT', 'PRODUCT', productId, { name: p.name }, undefined, undefined, true);
+    this.persistLocal();
     broadcastEvent('MENU_UPDATED', p);
   }
 
@@ -1256,7 +1550,10 @@ class DatabaseEngine {
     const n = this.state.notifications.find((notif) => notif.id === notifId);
     if (n) {
       n.is_read = true;
-      this.persist();
+      this.runRemote('notifications.markRead', () =>
+        supabase!.from('notifications').update({ is_read: true }).eq('id', notifId)
+      );
+      this.persistLocal();
       return n;
     }
     return undefined;
@@ -1267,7 +1564,10 @@ class DatabaseEngine {
     this.state.notifications.forEach((n) => {
       if (n.restaurant_id === restaurantId) n.is_read = true;
     });
-    this.persist();
+    this.runRemote('notifications.markAllRead', () =>
+      supabase!.from('notifications').update({ is_read: true }).eq('restaurant_id', restaurantId).eq('is_read', false)
+    );
+    this.persistLocal();
   }
 
   public getAuditLogs(restaurantId: string): AuditLog[] {

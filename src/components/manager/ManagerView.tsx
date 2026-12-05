@@ -31,11 +31,11 @@ import {
 } from 'lucide-react';
 
 interface ManagerViewProps {
-  onOpenTableClient?: (restaurantId: string, tableId: string) => void;
+  onOpenTableClient?: (restaurantId: string, tableId: string, qrToken?: string) => void;
 }
 
 export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) => {
-  const { currentRestaurant, currentUser, switchUser } = useAuth();
+  const { currentRestaurant, currentUser, isDemoMode, switchUser } = useAuth();
   const { lastEventTimestamp } = useRealtime();
 
   const [activeTab, setActiveTab] = useState<
@@ -218,17 +218,19 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                   if (window.confirm('Effacer les données locales et recharger depuis la base de données ?')) {
-                   dbEngine.resetToSeed();
-                 }
-              }}
-              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition border border-slate-700"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Réinitialiser Démo
-            </button>
+            {isDemoMode && (
+              <button
+                onClick={() => {
+                     if (window.confirm('Effacer les données locales et recharger depuis la base de données ?')) {
+                     dbEngine.resetToSeed();
+                   }
+                }}
+                className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition border border-slate-700"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Réinitialiser Démo
+              </button>
+            )}
             <button
               onClick={() => {
                 setActiveTab('TESTS');
@@ -553,48 +555,50 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                  <p className="text-xs text-slate-500">Affectez plusieurs tables à chaque serveur (Section 7 & 13)</p>
                </div>
                <div className="flex items-center gap-2">
-                 <div className="relative">
-                   <button
-                     onClick={() => setShowAccountMenu(!showAccountMenu)}
-                     className="flex items-center gap-1.5 py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition border border-slate-700"
-                   >
-                     <span>Changer de compte (Démo)</span>
-                     <ChevronDown className="w-3.5 h-3.5" />
-                   </button>
+                 {isDemoMode && (
+                   <div className="relative">
+                     <button
+                       onClick={() => setShowAccountMenu(!showAccountMenu)}
+                       className="flex items-center gap-1.5 py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition border border-slate-700"
+                     >
+                       <span>Changer de compte (Démo)</span>
+                       <ChevronDown className="w-3.5 h-3.5" />
+                     </button>
 
-                   {showAccountMenu && (
-                     <>
-                       <div className="fixed inset-0 z-40" onClick={() => setShowAccountMenu(false)} />
-                       <div className="absolute right-0 top-10 w-56 bg-white text-slate-900 rounded-2xl shadow-xl border border-slate-100 z-50 p-2 animate-in fade-in duration-150">
-                         <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-3 py-1.5">
-                           Comptes de démonstration
-                         </p>
-                          {staffProfiles.map((staff) => (
-                            <button
-                              key={staff.id}
-                              onClick={() => {
-                                switchUser(staff.id);
-                                setShowAccountMenu(false);
-                              }}
-                              className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between transition ${
-                                currentUser?.id === staff.id
-                                  ? 'bg-amber-100 text-amber-900 font-semibold'
-                                  : 'hover:bg-slate-100 text-slate-700'
-                              }`}
-                            >
-                              <div>
-                                <div>{staff.full_name} ({staff.role === 'MANAGER' ? 'Gérant' : 'Serveur'})</div>
-                                <div className="text-[10px] text-slate-400">{staff.username}</div>
-                              </div>
-                              {currentUser?.id === staff.id && (
-                                <span className="w-2 h-2 rounded-full bg-amber-500" />
-                              )}
-                            </button>
-                          ))}
-                       </div>
-                     </>
-                   )}
-                 </div>
+                     {showAccountMenu && (
+                       <>
+                         <div className="fixed inset-0 z-40" onClick={() => setShowAccountMenu(false)} />
+                         <div className="absolute right-0 top-10 w-56 bg-white text-slate-900 rounded-2xl shadow-xl border border-slate-100 z-50 p-2 animate-in fade-in duration-150">
+                           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-3 py-1.5">
+                             Comptes de démonstration
+                           </p>
+                            {staffProfiles.map((staff) => (
+                              <button
+                                key={staff.id}
+                                onClick={() => {
+                                  switchUser(staff.id);
+                                  setShowAccountMenu(false);
+                                }}
+                                className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between transition ${
+                                  currentUser?.id === staff.id
+                                    ? 'bg-amber-100 text-amber-900 font-semibold'
+                                    : 'hover:bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                <div>
+                                  <div>{staff.full_name} ({staff.role === 'MANAGER' ? 'Gérant' : 'Serveur'})</div>
+                                  <div className="text-[10px] text-slate-400">{staff.username}</div>
+                                </div>
+                                {currentUser?.id === staff.id && (
+                                  <span className="w-2 h-2 rounded-full bg-amber-500" />
+                                )}
+                              </button>
+                            ))}
+                         </div>
+                       </>
+                     )}
+                   </div>
+                 )}
                  <button
                    onClick={() => setIsAddingServer(true)}
                    className="py-2 px-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
@@ -1194,9 +1198,9 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
           table={selectedQrTable}
           restaurant={currentRestaurant}
           onClose={() => setSelectedQrTable(null)}
-          onOpenClientView={(restId, tblId) => {
+          onOpenClientView={(restId, tblId, qrToken) => {
             setSelectedQrTable(null);
-            if (onOpenTableClient) onOpenTableClient(restId, tblId);
+            if (onOpenTableClient) onOpenTableClient(restId, tblId, qrToken);
           }}
         />
       )}

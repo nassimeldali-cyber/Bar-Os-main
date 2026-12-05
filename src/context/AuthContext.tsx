@@ -1,7 +1,8 @@
 /**
  * AuthContext - BarLounge SaaS
- * Provides user state, role guards, and authentication methods
- * Uses Supabase Auth for authentication and profile management.
+ * Provides user state, role guards, and authentication methods.
+ * - Live mode: strictly uses Supabase Auth (email/password) and server-backed profiles.
+ * - Demo mode (!isSupabaseConfigured): allows local profile switching for testing.
  */
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
@@ -14,6 +15,7 @@ interface AuthContextType {
   currentRestaurant: Restaurant | null;
   role: UserRole | null;
   isLoading: boolean;
+  isDemoMode: boolean;
   login: (email: string, password: string) => Promise<boolean>;
   logout: () => Promise<void>;
   switchUser: (profileId: string) => void;
@@ -22,45 +24,75 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+async function resolveProfileAndRestaurant(userId: string): Promise<{
+  profile: Profile | null;
+  restaurant: Restaurant | null;
+}> {
+  if (!supabase) return { profile: null, restaurant: null };
+
+  const { data: profile, error: profErr } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', userId)
+    .single();
+
+  if (profErr || !profile) {
+    return { profile: null, restaurant: null };
+  }
+
+  const { data: restUsers } = await supabase
+    .from('restaurant_users')
+    .select('restaurant_id')
+    .eq('user_id', profile.id)
+    .limit(1);
+
+  const restId = restUsers?.[0]?.restaurant_id;
+  if (!restId) {
+    return { profile: profile as Profile, restaurant: null };
+  }
+
+  dbEngine.setRestaurant(restId);
+  await dbEngine.refreshStateFromSupabase();
+
+  let restaurant = dbEngine.getAllRestaurants().find((r) => r.id === restId) || null;
+  if (!restaurant) {
+    const { data: restRow } = await supabase
+      .from('restaurants')
+      .select('*')
+      .eq('id', restId)
+      .single();
+    if (restRow) {
+      restaurant = restRow as Restaurant;
+    }
+  }
+
+  return { profile: profile as Profile, restaurant };
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<Profile | null>(null);
   const [currentRestaurant, setCurrentRestaurant] = useState<Restaurant | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const isDemoMode = !isSupabaseConfigured;
 
   useEffect(() => {
     if (isSupabaseConfigured && supabase) {
-      // Listen for auth state changes
+      let active = true;
+
       const {
         data: { subscription },
       } = supabase.auth.onAuthStateChange(async (event, session) => {
-        if (event === 'SIGNED_IN' && session) {
-          const client = supabase;
-          if (client) {
-            const { data: profile, error } = await client
-              .from('profiles')
-              .select('*')
-              .eq('id', session.user.id)
-              .single();
-
-            if (profile && !error) {
-              setCurrentUser(profile as Profile);
-
-              // Get restaurant from restaurant_users
-              const { data: restUsers } = await client
-                .from('restaurant_users')
-                .select('restaurant_id')
-                .eq('user_id', profile.id)
-                .limit(1);
-
-              const restId = restUsers?.[0]?.restaurant_id;
-              if (restId) {
-                dbEngine.setRestaurant(restId);
-                const restaurant = dbEngine.getAllRestaurants().find((r) => r.id === restId);
-                if (restaurant) {
-                  setCurrentRestaurant(restaurant);
-                }
-              }
-            }
+        if (!active) return;
+        if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session) {
+          const { profile, restaurant } = await resolveProfileAndRestaurant(session.user.id);
+          if (!active) return;
+          if (profile && profile.is_active) {
+            setCurrentUser(profile);
+            if (restaurant) setCurrentRestaurant(restaurant);
+          } else if (profile && !profile.is_active) {
+            await supabase!.auth.signOut();
+            setCurrentUser(null);
+            setCurrentRestaurant(null);
           }
         } else if (event === 'SIGNED_OUT') {
           setCurrentUser(null);
@@ -68,31 +100,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       });
 
-      // Check for existing session on mount
-      supabase.auth.getSession().then(({ data: { session } }) => {
-        if (session) {
-          const client = supabase;
-          if (client) {
-            client
-              .from('profiles')
-              .select('*')
-              .eq('id', session.user.id)
-              .single()
-              .then(({ data: profile, error }) => {
-                if (profile && !error) {
-                  setCurrentUser(profile as Profile);
-                }
-                const restaurant = dbEngine.getAllRestaurants()[0];
-                if (restaurant) {
-                  setCurrentRestaurant(restaurant);
-                }
-              });
+      supabase.auth
+        .getSession()
+        .then(async ({ data: { session } }) => {
+          if (!active) return;
+          if (session) {
+            const { profile, restaurant } = await resolveProfileAndRestaurant(session.user.id);
+            if (!active) return;
+            if (profile && profile.is_active) {
+              setCurrentUser(profile);
+              if (restaurant) setCurrentRestaurant(restaurant);
+            }
           }
-        }
-        setIsLoading(false);
-      });
+        })
+        .finally(() => {
+          if (active) setIsLoading(false);
+        });
 
       return () => {
+        active = false;
         subscription.unsubscribe();
       };
     } else {
@@ -103,9 +129,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const login = async (email: string, password: string): Promise<boolean> => {
-    if (!isSupabaseConfigured || !supabase) {
-      // Fallback: look up profile in local cache
-       const profile = dbEngine.getProfileByEmail(email) || dbEngine.getProfileByUsername(email);
+    if (isDemoMode || !supabase) {
+      const profile = dbEngine.getProfileByEmail(email) || dbEngine.getProfileByUsername(email);
       if (profile && profile.is_active) {
         setCurrentUser(profile);
         const rest = dbEngine.getAllRestaurants()[0];
@@ -113,7 +138,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setCurrentRestaurant(rest);
           dbEngine.setRestaurant(rest.id);
         }
-        void dbEngine.syncToSupabase();
         return true;
       }
       return false;
@@ -121,64 +145,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     setIsLoading(true);
     try {
-      const { data, error } = await supabase!.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email,
         password,
       });
 
       if (error || !data.user) {
-        setIsLoading(false);
         return false;
       }
 
-      const { data: profile, error: profErr } = await supabase!
-        .from('profiles')
-        .select('*')
-        .eq('id', data.user.id)
-        .single();
-
-      if (profErr || !profile) {
-        setIsLoading(false);
+      const { profile, restaurant } = await resolveProfileAndRestaurant(data.user.id);
+      if (!profile || !profile.is_active) {
+        await supabase.auth.signOut();
         return false;
       }
 
-      setCurrentUser(profile as Profile);
-
-      const { data: restUsers } = await supabase!
-        .from('restaurant_users')
-        .select('restaurant_id')
-        .eq('user_id', profile.id)
-        .limit(1);
-
-      const restId = restUsers?.[0]?.restaurant_id;
-      if (restId) {
-        dbEngine.setRestaurant(restId);
-        const rest = dbEngine.getAllRestaurants().find((r) => r.id === restId);
-        if (rest) {
-          setCurrentRestaurant(rest);
-        } else {
-          const { data: restaurant } = await supabase!
-            .from('restaurants')
-            .select('*')
-            .eq('id', restId)
-            .single();
-          if (restaurant) {
-            setCurrentRestaurant(restaurant as Restaurant);
-          }
-        }
+      setCurrentUser(profile);
+      if (restaurant) {
+        setCurrentRestaurant(restaurant);
       }
-
-      setIsLoading(false);
       return true;
     } catch (e) {
       console.error('Login error', e);
-      setIsLoading(false);
       return false;
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const signUp = async (email: string, password: string, fullName: string): Promise<boolean> => {
-    if (!isSupabaseConfigured || !supabase) {
+    if (isDemoMode || !supabase) {
       return false;
     }
 
@@ -195,43 +191,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       if (error || !data.user) {
-        setIsLoading(false);
         return false;
       }
 
-      // Profile creation is handled by the database trigger
-      // Wait a moment for the trigger to execute, then fetch the profile
-      setTimeout(async () => {
-        const { data: profile } = await supabase!
-          .from('profiles')
-          .select('*')
-          .eq('id', data.user!.id)
-          .single();
-        if (profile) {
-          setCurrentUser(profile as Profile);
+      if (data.session) {
+        const { profile, restaurant } = await resolveProfileAndRestaurant(data.user.id);
+        if (profile && profile.is_active) {
+          setCurrentUser(profile);
+          if (restaurant) setCurrentRestaurant(restaurant);
         }
-      }, 1000);
+      }
 
-      setIsLoading(false);
       return true;
     } catch (e) {
       console.error('Signup error', e);
-      setIsLoading(false);
       return false;
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const logout = async (): Promise<void> => {
-    if (isSupabaseConfigured && supabase) {
+    if (!isDemoMode && supabase) {
       await supabase.auth.signOut();
     }
     setCurrentUser(null);
-    setCurrentRestaurant(null);
+    if (!isDemoMode) {
+      setCurrentRestaurant(null);
+    }
   };
 
   const switchUser = (profileId: string) => {
+    if (!isDemoMode) {
+      console.warn('[Auth] switchUser is disabled in live Supabase mode.');
+      return;
+    }
     const prof = dbEngine.getProfileById(profileId);
-    if (prof) {
+    if (prof && prof.is_active) {
       setCurrentUser(prof);
 
       const restUsers = dbEngine.getState().restaurantUsers.filter((ru) => ru.user_id === prof.id);
@@ -253,6 +249,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         currentRestaurant,
         role: currentUser?.role || null,
         isLoading,
+        isDemoMode,
         login,
         logout,
         switchUser,

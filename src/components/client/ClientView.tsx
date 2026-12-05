@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { dbEngine } from '../../lib/dbEngine';
+import { isSupabaseConfigured } from '../../lib/supabaseClient';
 import { useRealtime } from '../../context/RealtimeContext';
 import {
   TableItem,
@@ -45,15 +46,18 @@ import {
 interface ClientViewProps {
   restaurantId: string;
   tableId: string;
+  qrToken?: string;
   onSwitchTable?: (newTableId: string) => void;
 }
 
 export const ClientView: React.FC<ClientViewProps> = ({
   restaurantId,
   tableId,
+  qrToken,
   onSwitchTable
 }) => {
   const { lastEventTimestamp } = useRealtime();
+  const [isHydratingQr, setIsHydratingQr] = useState(false);
 
   // Core entities
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
@@ -99,8 +103,17 @@ export const ClientView: React.FC<ClientViewProps> = ({
 
   // Load and sync data
   const loadData = () => {
-    const r = dbEngine.getRestaurant(restaurantId);
-    const t = dbEngine.getTableById(tableId);
+    const resolvedTable = qrToken
+      ? dbEngine.getTableByToken(qrToken) || dbEngine.getTableById(tableId)
+      : dbEngine.getTableById(tableId);
+
+    const tokenValid = !isSupabaseConfigured || Boolean(
+      qrToken && resolvedTable && (!resolvedTable.qr_token || resolvedTable.qr_token === qrToken)
+    );
+
+    const t = tokenValid ? resolvedTable : undefined;
+    const r = t ? dbEngine.getRestaurant(t.restaurant_id || restaurantId) : undefined;
+
     setRestaurant(r || null);
     setTable(t || null);
 
@@ -115,12 +128,33 @@ export const ClientView: React.FC<ClientViewProps> = ({
 
       // Load session orders
       setSessionOrders(dbEngine.getOrdersBySession(sess.id));
+    } else {
+      setSession(null);
+      setSessionOrders([]);
     }
   };
 
   useEffect(() => {
+    let cancelled = false;
+    if (isSupabaseConfigured && qrToken) {
+      setIsHydratingQr(true);
+      dbEngine
+        .hydrateQrTable(qrToken)
+        .finally(() => {
+          if (!cancelled) {
+            setIsHydratingQr(false);
+            loadData();
+          }
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [qrToken]);
+
+  useEffect(() => {
     loadData();
-  }, [restaurantId, tableId, lastEventTimestamp]);
+  }, [restaurantId, tableId, qrToken, lastEventTimestamp]);
 
   // Category Icon resolver
   const getCategoryIcon = (iconName?: string) => {
@@ -284,13 +318,26 @@ export const ClientView: React.FC<ClientViewProps> = ({
     return list;
   }, [products, activeCategory, searchQuery, onlyAvailable]);
 
+  if (isHydratingQr && (!restaurant || !table)) {
+    return (
+      <div className="max-w-md mx-auto p-6 text-center mt-12">
+        <div className="w-8 h-8 border-2 border-amber-500 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+        <h2 className="text-sm font-bold text-slate-800">Chargement de votre table...</h2>
+      </div>
+    );
+  }
+
   if (!restaurant || !table) {
     return (
       <div className="max-w-md mx-auto p-6 text-center mt-12">
         <AlertCircle className="w-12 h-12 text-amber-500 mx-auto mb-3" />
-        <h2 className="text-lg font-bold text-slate-800">Table introuvable</h2>
+        <h2 className="text-lg font-bold text-slate-800">
+          {isSupabaseConfigured && !qrToken ? 'Scannez le QR Code de votre table' : 'Table introuvable'}
+        </h2>
         <p className="text-xs text-slate-500 mt-1">
-          Le QR Code scanné ne correspond à aucun établissement actif.
+          {isSupabaseConfigured && !qrToken
+            ? 'Veuillez scanner le QR Code posé sur votre table pour consulter le menu et commander.'
+            : 'Le QR Code scanné ne correspond à aucun établissement actif ou son jeton est invalide.'}
         </p>
       </div>
     );

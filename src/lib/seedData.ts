@@ -4,9 +4,10 @@
  * These IDs match the SQL migration in supabase/migrations/20261008000004_seed_data.sql
  * so that QR codes generated from the manager view resolve correctly even when
  * running locally without a Supabase backend, or before async hydration completes.
+ * All identifiers are valid RFC 4122 UUIDs so they are compatible with PostgreSQL UUID columns.
  *
  * When Supabase IS configured and hydration succeeds, this seed data is replaced
- * in-memory by the real database rows during tryHydrateFromSupabase().
+ * in-memory by the real database rows during tryHydrateFromSupabase() / hydrateQrTable().
  */
 
 import { DbState } from './dbEngine';
@@ -14,6 +15,23 @@ import { DbState } from './dbEngine';
 const NOW = new Date().toISOString();
 
 const RESTAURANT_ID = 'a0000000-0000-0000-0000-000000000001';
+
+const PROFILE_IDS = {
+  manager: 'b0000000-0000-4000-8000-000000000101',
+  karim: 'b0000000-0000-4000-8000-000000000102',
+  sarra: 'b0000000-0000-4000-8000-000000000103',
+  nabil: 'b0000000-0000-4000-8000-000000000104',
+};
+
+const TABLE_IDS = Array.from({ length: 10 }, (_, idx) => {
+  const num = String(idx + 1).padStart(2, '0');
+  return `d0000000-0000-0000-0000-0000000000${num}`;
+});
+
+const QR_TOKENS = Array.from({ length: 10 }, (_, idx) => {
+  const num = String(idx + 1).padStart(2, '0');
+  return `e1000000-0000-4000-8000-0000000000${num}`;
+});
 
 export const SEED_STATE: DbState = {
   restaurants: [
@@ -27,8 +45,8 @@ export const SEED_STATE: DbState = {
       phone: '+216 71 000 000',
       currency: 'TND',
       tax_rate: 10,
-      wifi_ssid: 'ZooBar-Guest',
-      wifi_password: 'zoobar2024',
+      wifi_ssid: undefined,
+      wifi_password: undefined,
       created_at: NOW,
       updated_at: NOW,
     },
@@ -36,7 +54,7 @@ export const SEED_STATE: DbState = {
 
   profiles: [
     {
-      id: 'p0000000-0000-0000-0000-000000000101',
+      id: PROFILE_IDS.manager,
       email: 'manager@zoobar.tn',
       full_name: 'Yassine Gérant',
       username: 'MANAGER_01',
@@ -47,7 +65,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'p0000000-0000-0000-0000-000000000102',
+      id: PROFILE_IDS.karim,
       email: 'karim@zoobar.tn',
       full_name: 'Karim Serveur',
       username: 'U873',
@@ -58,7 +76,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'p0000000-0000-0000-0000-000000000103',
+      id: PROFILE_IDS.sarra,
       email: 'sarra@zoobar.tn',
       full_name: 'Sarra Serveuse',
       username: 'U874',
@@ -69,7 +87,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'p0000000-0000-0000-0000-000000000104',
+      id: PROFILE_IDS.nabil,
       email: 'nabil@zoobar.tn',
       full_name: 'Nabil Serveur',
       username: 'NABIL',
@@ -83,30 +101,30 @@ export const SEED_STATE: DbState = {
 
   restaurantUsers: [
     {
-      id: 'ru0000000-0000-0000-0000-000000000101',
+      id: 'e0000000-0000-4000-8000-000000000101',
       restaurant_id: RESTAURANT_ID,
-      user_id: 'p0000000-0000-0000-0000-000000000101',
+      user_id: PROFILE_IDS.manager,
       role: 'MANAGER',
       created_at: NOW,
     },
     {
-      id: 'ru0000000-0000-0000-0000-000000000102',
+      id: 'e0000000-0000-4000-8000-000000000102',
       restaurant_id: RESTAURANT_ID,
-      user_id: 'p0000000-0000-0000-0000-000000000102',
+      user_id: PROFILE_IDS.karim,
       role: 'SERVER',
       created_at: NOW,
     },
     {
-      id: 'ru0000000-0000-0000-0000-000000000103',
+      id: 'e0000000-0000-4000-8000-000000000103',
       restaurant_id: RESTAURANT_ID,
-      user_id: 'p0000000-0000-0000-0000-000000000103',
+      user_id: PROFILE_IDS.sarra,
       role: 'SERVER',
       created_at: NOW,
     },
     {
-      id: 'ru0000000-0000-0000-0000-000000000104',
+      id: 'e0000000-0000-4000-8000-000000000104',
       restaurant_id: RESTAURANT_ID,
-      user_id: 'p0000000-0000-0000-0000-000000000104',
+      user_id: PROFILE_IDS.nabil,
       role: 'SERVER',
       created_at: NOW,
     },
@@ -114,103 +132,113 @@ export const SEED_STATE: DbState = {
 
   tables: [
     {
-      id: 'd0000000-0000-0000-0000-000000000001',
+      id: TABLE_IDS[0],
       restaurant_id: RESTAURANT_ID,
       table_number: '01',
       zone: 'Terrasse',
       status: 'AVAILABLE',
       is_active: true,
       qr_code_url: undefined,
+      qr_token: QR_TOKENS[0],
       created_at: NOW,
       updated_at: NOW,
     },
     {
-      id: 'd0000000-0000-0000-0000-000000000002',
+      id: TABLE_IDS[1],
       restaurant_id: RESTAURANT_ID,
       table_number: '02',
       zone: 'Terrasse',
       status: 'AVAILABLE',
       is_active: true,
+      qr_token: QR_TOKENS[1],
       created_at: NOW,
       updated_at: NOW,
     },
     {
-      id: 'd0000000-0000-0000-0000-000000000003',
+      id: TABLE_IDS[2],
       restaurant_id: RESTAURANT_ID,
       table_number: '03',
       zone: 'Terrasse',
       status: 'AVAILABLE',
       is_active: true,
+      qr_token: QR_TOKENS[2],
       created_at: NOW,
       updated_at: NOW,
     },
     {
-      id: 'd0000000-0000-0000-0000-000000000004',
+      id: TABLE_IDS[3],
       restaurant_id: RESTAURANT_ID,
       table_number: '04',
       zone: 'Salle Lounge',
       status: 'AVAILABLE',
       is_active: true,
+      qr_token: QR_TOKENS[3],
       created_at: NOW,
       updated_at: NOW,
     },
     {
-      id: 'd0000000-0000-0000-0000-000000000005',
+      id: TABLE_IDS[4],
       restaurant_id: RESTAURANT_ID,
       table_number: '05',
       zone: 'Salle Lounge',
       status: 'AVAILABLE',
       is_active: true,
+      qr_token: QR_TOKENS[4],
       created_at: NOW,
       updated_at: NOW,
     },
     {
-      id: 'd0000000-0000-0000-0000-000000000006',
+      id: TABLE_IDS[5],
       restaurant_id: RESTAURANT_ID,
       table_number: '06',
       zone: 'Salle Lounge',
       status: 'AVAILABLE',
       is_active: true,
+      qr_token: QR_TOKENS[5],
       created_at: NOW,
       updated_at: NOW,
     },
     {
-      id: 'd0000000-0000-0000-0000-000000000007',
+      id: TABLE_IDS[6],
       restaurant_id: RESTAURANT_ID,
       table_number: '07',
       zone: 'Salle Lounge',
       status: 'AVAILABLE',
       is_active: true,
+      qr_token: QR_TOKENS[6],
       created_at: NOW,
       updated_at: NOW,
     },
     {
-      id: 'd0000000-0000-0000-0000-000000000008',
+      id: TABLE_IDS[7],
       restaurant_id: RESTAURANT_ID,
       table_number: '08',
       zone: 'Bar VIP',
       status: 'AVAILABLE',
       is_active: true,
+      qr_token: QR_TOKENS[7],
       created_at: NOW,
       updated_at: NOW,
     },
     {
-      id: 'd0000000-0000-0000-0000-000000000009',
+      id: TABLE_IDS[8],
       restaurant_id: RESTAURANT_ID,
       table_number: '09',
       zone: 'Bar VIP',
       status: 'AVAILABLE',
       is_active: true,
+      qr_token: QR_TOKENS[8],
       created_at: NOW,
       updated_at: NOW,
     },
     {
-      id: 'd0000000-0000-0000-0000-000000000010',
+      id: TABLE_IDS[9],
       restaurant_id: RESTAURANT_ID,
       table_number: '10',
       zone: 'Bar VIP',
       status: 'AVAILABLE',
       is_active: true,
+      qr_token: QR_TOKENS[9],
       created_at: NOW,
       updated_at: NOW,
     },
@@ -220,73 +248,73 @@ export const SEED_STATE: DbState = {
 
   serverAssignments: [
     {
-      id: 'sa0000000-0000-0000-0000-00000000001',
+      id: 'f0000000-0000-4000-8000-000000000001',
       restaurant_id: RESTAURANT_ID,
-      server_id: 'p0000000-0000-0000-0000-000000000102',
-      table_id: 'd0000000-0000-0000-0000-000000000001',
+      server_id: PROFILE_IDS.karim,
+      table_id: TABLE_IDS[0],
       assigned_at: NOW,
     },
     {
-      id: 'sa0000000-0000-0000-0000-00000000002',
+      id: 'f0000000-0000-4000-8000-000000000002',
       restaurant_id: RESTAURANT_ID,
-      server_id: 'p0000000-0000-0000-0000-000000000102',
-      table_id: 'd0000000-0000-0000-0000-000000000002',
+      server_id: PROFILE_IDS.karim,
+      table_id: TABLE_IDS[1],
       assigned_at: NOW,
     },
     {
-      id: 'sa0000000-0000-0000-0000-00000000003',
+      id: 'f0000000-0000-4000-8000-000000000003',
       restaurant_id: RESTAURANT_ID,
-      server_id: 'p0000000-0000-0000-0000-000000000102',
-      table_id: 'd0000000-0000-0000-0000-000000000003',
+      server_id: PROFILE_IDS.karim,
+      table_id: TABLE_IDS[2],
       assigned_at: NOW,
     },
     {
-      id: 'sa0000000-0000-0000-0000-00000000004',
+      id: 'f0000000-0000-4000-8000-000000000004',
       restaurant_id: RESTAURANT_ID,
-      server_id: 'p0000000-0000-0000-0000-000000000102',
-      table_id: 'd0000000-0000-0000-0000-000000000007',
+      server_id: PROFILE_IDS.karim,
+      table_id: TABLE_IDS[6],
       assigned_at: NOW,
     },
     {
-      id: 'sa0000000-0000-0000-0000-00000000005',
+      id: 'f0000000-0000-4000-8000-000000000005',
       restaurant_id: RESTAURANT_ID,
-      server_id: 'p0000000-0000-0000-0000-000000000103',
-      table_id: 'd0000000-0000-0000-0000-000000000004',
+      server_id: PROFILE_IDS.sarra,
+      table_id: TABLE_IDS[3],
       assigned_at: NOW,
     },
     {
-      id: 'sa0000000-0000-0000-0000-00000000006',
+      id: 'f0000000-0000-4000-8000-000000000006',
       restaurant_id: RESTAURANT_ID,
-      server_id: 'p0000000-0000-0000-0000-000000000103',
-      table_id: 'd0000000-0000-0000-0000-000000000005',
+      server_id: PROFILE_IDS.sarra,
+      table_id: TABLE_IDS[4],
       assigned_at: NOW,
     },
     {
-      id: 'sa0000000-0000-0000-0000-00000000007',
+      id: 'f0000000-0000-4000-8000-000000000007',
       restaurant_id: RESTAURANT_ID,
-      server_id: 'p0000000-0000-0000-0000-000000000103',
-      table_id: 'd0000000-0000-0000-0000-000000000006',
+      server_id: PROFILE_IDS.sarra,
+      table_id: TABLE_IDS[5],
       assigned_at: NOW,
     },
     {
-      id: 'sa0000000-0000-0000-0000-00000000008',
+      id: 'f0000000-0000-4000-8000-000000000008',
       restaurant_id: RESTAURANT_ID,
-      server_id: 'p0000000-0000-0000-0000-000000000103',
-      table_id: 'd0000000-0000-0000-0000-000000000008',
+      server_id: PROFILE_IDS.sarra,
+      table_id: TABLE_IDS[7],
       assigned_at: NOW,
     },
     {
-      id: 'sa0000000-0000-0000-0000-00000000009',
+      id: 'f0000000-0000-4000-8000-000000000009',
       restaurant_id: RESTAURANT_ID,
-      server_id: 'p0000000-0000-0000-0000-000000000104',
-      table_id: 'd0000000-0000-0000-0000-000000000009',
+      server_id: PROFILE_IDS.nabil,
+      table_id: TABLE_IDS[8],
       assigned_at: NOW,
     },
     {
-      id: 'sa0000000-0000-0000-0000-00000000010',
+      id: 'f0000000-0000-4000-8000-000000000010',
       restaurant_id: RESTAURANT_ID,
-      server_id: 'p0000000-0000-0000-0000-000000000104',
-      table_id: 'd0000000-0000-0000-0000-000000000010',
+      server_id: PROFILE_IDS.nabil,
+      table_id: TABLE_IDS[9],
       assigned_at: NOW,
     },
   ],
@@ -350,7 +378,7 @@ export const SEED_STATE: DbState = {
 
   products: [
     {
-      id: 'prod0000-0000-0000-0000-00000000001',
+      id: '10000000-0000-4000-8000-000000000001',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000001',
       name: 'Mojito Passion Signature',
@@ -363,7 +391,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000002',
+      id: '10000000-0000-4000-8000-000000000002',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000001',
       name: 'Espresso Martini Lounge',
@@ -376,7 +404,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000003',
+      id: '10000000-0000-4000-8000-000000000003',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000001',
       name: 'Spritz Mediterraneo',
@@ -389,7 +417,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000004',
+      id: '10000000-0000-4000-8000-000000000004',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000001',
       name: 'Virgin Mojito Fraise (Sans Alcool)',
@@ -402,7 +430,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000005',
+      id: '10000000-0000-4000-8000-000000000005',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000002',
       name: 'Bière Celtia Pression 50cl',
@@ -415,7 +443,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000006',
+      id: '10000000-0000-4000-8000-000000000006',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000002',
       name: 'Heineken Bouteille 33cl',
@@ -428,7 +456,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000007',
+      id: '10000000-0000-4000-8000-000000000007',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000002',
       name: 'Verre de Vin Rouge Magon AOC',
@@ -441,7 +469,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000008',
+      id: '10000000-0000-4000-8000-000000000008',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000003',
       name: 'Coca-Cola Zéro 33cl',
@@ -454,7 +482,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000009',
+      id: '10000000-0000-4000-8000-000000000009',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000003',
       name: 'Eau Minérale Safia 1L',
@@ -467,7 +495,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000010',
+      id: '10000000-0000-4000-8000-000000000010',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000003',
       name: 'Café Espresso Italien Illy',
@@ -480,7 +508,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000011',
+      id: '10000000-0000-4000-8000-000000000011',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000004',
       name: 'Planche Mixte Charcuterie & Fromages',
@@ -493,7 +521,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000012',
+      id: '10000000-0000-4000-8000-000000000012',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000004',
       name: 'Crispy Calamari Sauce Tartare',
@@ -506,7 +534,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000013',
+      id: '10000000-0000-4000-8000-000000000013',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000004',
       name: 'Nachos Gratinés Cheddar & Guacamole',
@@ -519,7 +547,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000014',
+      id: '10000000-0000-4000-8000-000000000014',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000005',
       name: 'Lounge Smash Burger Double Cheddar',
@@ -532,7 +560,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000015',
+      id: '10000000-0000-4000-8000-000000000015',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000005',
       name: 'Pizza Burrata Truffée',
@@ -545,7 +573,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000018',
+      id: '10000000-0000-4000-8000-000000000018',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000005',
       name: 'Mazzia 3 Fromages (Grande)',
@@ -558,7 +586,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000016',
+      id: '10000000-0000-4000-8000-000000000016',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000006',
       name: 'Fondant Chocolat Noir & Glace Vanille',
@@ -571,7 +599,7 @@ export const SEED_STATE: DbState = {
       updated_at: NOW,
     },
     {
-      id: 'prod0000-0000-0000-0000-00000000017',
+      id: '10000000-0000-4000-8000-000000000017',
       restaurant_id: RESTAURANT_ID,
       category_id: 'c0000000-0000-0000-0000-000000000006',
       name: 'Cheesecake Spéculoos New York',

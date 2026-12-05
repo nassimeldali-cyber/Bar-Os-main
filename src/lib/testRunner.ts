@@ -48,8 +48,10 @@ export async function runAllTests(): Promise<{
     }
   };
 
-  // Reset in-memory state and re-hydrate from Supabase
-  dbEngine.resetToSeed();
+  // Reset in-memory state in isolated test mode
+  dbEngine.resetToSeed({ testMode: true });
+
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
   // Get actual restaurant ID from dbEngine (sourced from DB or seed state)
   const restaurants = dbEngine.getAllRestaurants();
@@ -137,9 +139,13 @@ export async function runAllTests(): Promise<{
     const session = dbEngine.getOrCreateActiveSession(restId, testTable.id);
     activeSessionId = session.id;
     const updatedTable = dbEngine.getTableById(testTable.id);
+    if (!UUID_RE.test(session.id)) throw new Error(`ID de session invalide (non-UUID): ${session.id}`);
+    if (!updatedTable?.qr_token || !UUID_RE.test(updatedTable.qr_token)) {
+      throw new Error('La table doit posséder un qr_token UUID valide');
+    }
     if (!session || session.status !== 'OPEN') throw new Error('La session créée doit avoir le statut OPEN');
     if (!updatedTable || updatedTable.status !== 'OCCUPIED') throw new Error('La table doit passer au statut OCCUPIED');
-    return `Session ${session.session_code} créée avec succès. Table marquée OCCUPIED.`;
+    return `Session ${session.session_code} créée avec succès (UUID & qr_token valides). Table marquée OCCUPIED.`;
   });
 
   // TEST 2: Impossibilité de créer deux sessions ouvertes
@@ -168,6 +174,7 @@ export async function runAllTests(): Promise<{
       [{ productId: item1.id, quantity: 2, notes: 'Sans paille' }]
     );
     firstOrderId = order.id;
+    if (!UUID_RE.test(order.id)) throw new Error(`ID de commande invalide (non-UUID): ${order.id}`);
     if (order.status !== 'NEW') throw new Error('La commande doit naître avec le statut NEW');
     if (order.total !== Number((item1.price * 2).toFixed(3))) throw new Error('Montant total de commande incorrect');
     const session = dbEngine.getSessionById(activeSessionId);

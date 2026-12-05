@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 
 interface ServerViewProps {
-  onOpenTableClient?: (restaurantId: string, tableId: string) => void;
+  onOpenTableClient?: (restaurantId: string, tableId: string, qrToken?: string) => void;
 }
 
 export const ServerView: React.FC<ServerViewProps> = ({ onOpenTableClient }) => {
@@ -775,7 +775,7 @@ export const ServerView: React.FC<ServerViewProps> = ({ onOpenTableClient }) => 
                       <p className="text-sm font-semibold">Table actuellement LIBRE</p>
                       <button
                         onClick={() => {
-                          if (onOpenTableClient) onOpenTableClient(restaurantId, selectedTable.id);
+                          if (onOpenTableClient) onOpenTableClient(restaurantId, selectedTable.id, selectedTable.qr_token);
                           setSelectedTable(null);
                         }}
                         className="mt-4 py-2 px-4 bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs rounded-xl shadow-xs transition inline-flex items-center gap-1.5"
@@ -827,7 +827,7 @@ export const ServerView: React.FC<ServerViewProps> = ({ onOpenTableClient }) => 
                       </button>
                       <button
                         onClick={() => {
-                          if (onOpenTableClient) onOpenTableClient(restaurantId, selectedTable.id);
+                          if (onOpenTableClient) onOpenTableClient(restaurantId, selectedTable.id, selectedTable.qr_token);
                           setSelectedTable(null);
                         }}
                         className="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl transition flex items-center justify-center gap-1"

@@ -108,6 +108,7 @@ CREATE TABLE IF NOT EXISTS public.tables (
   status table_status NOT NULL DEFAULT 'AVAILABLE',
   is_active BOOLEAN NOT NULL DEFAULT true,
   qr_code_url TEXT,
+  qr_token UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
   qr_token_hash BYTEA UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -399,7 +400,6 @@ DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW
-  WHEN (NEW.instance_id = '' OR NEW.instance_id IS NULL)
   EXECUTE FUNCTION public.handle_new_user();
 
 -- Restaurant auto-assignment trigger (assign new profile to first restaurant)

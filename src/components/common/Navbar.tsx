@@ -22,7 +22,7 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, onSwitchAuthMode }) => {
-  const { currentUser, currentRestaurant, switchUser, logout } = useAuth();
+  const { currentUser, currentRestaurant, isDemoMode, switchUser, logout } = useAuth();
   const { unreadCount, playChime } = useRealtime();
   const [showNotifs, setShowNotifs] = useState(false);
   const [showRoleMenu, setShowRoleMenu] = useState(false);
@@ -55,7 +55,7 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, onSwitc
                 BarLounge
               </span>
               <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-800 text-amber-300 border border-amber-500/30">
-                Démo locale
+                {isDemoMode ? 'Démo locale' : 'Live'}
               </span>
             </div>
             <p className="text-xs text-slate-400 hidden sm:block">
@@ -80,12 +80,10 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, onSwitc
 
           <button
             onClick={() => {
-              if (currentView !== 'SERVER') {
+              if (isDemoMode && currentView !== 'SERVER') {
                 const serverProfile = staffProfiles.find(p => p.role === 'SERVER');
                 if (serverProfile) {
                   switchUser(serverProfile.id);
-                } else {
-                  onNavigate('SERVER');
                 }
               }
               onNavigate('SERVER');
@@ -102,7 +100,7 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, onSwitc
 
           <button
             onClick={() => {
-              if (currentView !== 'MANAGER') {
+              if (isDemoMode && currentView !== 'MANAGER') {
                 const managerProfile = staffProfiles.find(p => p.role === 'MANAGER');
                 if (managerProfile) {
                   switchUser(managerProfile.id);
@@ -166,7 +164,7 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, onSwitc
                   {currentUser ? currentUser.username : 'Mode Client'}
                 </p>
                 <p className="text-[10px] text-slate-400 leading-tight">
-                  {currentUser?.role === 'MANAGER' ? 'Gérant' : currentUser?.role === 'SERVER' ? 'Serveur' : 'Table 01'}
+                  {currentUser?.role === 'MANAGER' ? 'Gérant' : currentUser?.role === 'SERVER' ? 'Serveur' : 'Client QR'}
                 </p>
               </div>
               <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
@@ -189,7 +187,7 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, onSwitc
                         Connexion / Inscription
                       </button>
                     </>
-                  ) : (
+                  ) : isDemoMode ? (
                     <>
                       <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-3 py-1.5">
                         Changer de compte
@@ -214,6 +212,11 @@ export const Navbar: React.FC<NavbarProps> = ({ currentView, onNavigate, onSwitc
                         </button>
                       ))}
                     </>
+                  ) : (
+                    <div className="px-3 py-2">
+                      <p className="text-xs font-bold text-slate-900">{currentUser.full_name}</p>
+                      <p className="text-[10px] text-slate-500">{currentUser.email} • {currentUser.role === 'MANAGER' ? 'Gérant' : 'Serveur'}</p>
+                    </div>
                   )}
                   <div className="border-t border-slate-100 my-1 pt-1">
                     <button
