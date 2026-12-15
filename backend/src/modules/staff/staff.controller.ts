@@ -4,6 +4,7 @@ import { SupabaseService } from '../../database/supabase.service';
 import { CurrentUser, Roles } from '../../common/guards/auth.guard';
 import type { AuthUser } from '../../common/guards/auth.guard';
 import { unwrap } from '../../common/supabase.helpers';
+import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
 
 /**
  * Staff management — the ONLY module allowed to use the service-role client,
@@ -18,7 +19,7 @@ export class StaffController {
 
   @Post()
   @Roles('MANAGER')
-  async create(@Param('restaurantId') restaurantId: string, @Body() body: any, @Req() req: any, @CurrentUser() caller: AuthUser) {
+  async create(@Param('restaurantId') restaurantId: string, @Body() body: any, @Req() req: AuthenticatedRequest, @CurrentUser() caller: AuthUser) {
     const { username, fullName, email, password } = body ?? {};
     if (!username || !fullName || !email || !password || String(password).length < 8) {
       throw new BadRequestException('username, fullName, email and password (min 8) are required.');
@@ -68,7 +69,7 @@ export class StaffController {
   /** Activate/deactivate a staff profile (manager only). */
   @Patch(':userId/status')
   @Roles('MANAGER')
-  async setStatus(@Param('restaurantId') restaurantId: string, @Param('userId') userId: string, @Body() body: { is_active: boolean }, @Req() req: any) {
+  async setStatus(@Param('restaurantId') restaurantId: string, @Param('userId') userId: string, @Body() body: { is_active: boolean }, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     // Verify target belongs to this restaurant before touching the profile.
     const membership = unwrap(

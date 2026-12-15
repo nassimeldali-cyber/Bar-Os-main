@@ -56,3 +56,10 @@ Nettoyer, dédupliquer, sécuriser le typage et optimiser le build du codebase a
 - `npm test` (15) ✅ · `npm run test:arch` (11) ✅
 - `cd backend && npm test` (17) ✅ · `cd frontend && npm test` (7) ✅
 - `scripts/supabase-setup.ts` exécutable (a provisionné les comptes demo) ✅
+
+## 6. Phase 7 — TypeScript & qualité (typage des contrôleurs)
+
+- **Typage des requêtes authentifiées** : ajout de `AuthenticatedRequest` (`{ user: AuthUser; headers: { authorization?: string } }`) dans `backend/src/common/guards/auth.guard.ts`. Remplacé `@Req() req: any` (35 occurrences sur 13 contrôleurs) par `@Req() req: AuthenticatedRequest`, avec `import type` (obligatoire pour les paramètres décorés avec `isolatedModules`/`emitDecoratorMetadata` — évite le TS1272). Aucun changement de comportement runtime.
+- **Évaluation honnête du `any` restant** (accepté aux frontières, non bloquant) : réponses Supabase/Edge (`data: any`, `unwrap` genériques), `import.meta.env` (typé via `vite/client` mais accès dynamique), mocks Jest dans les specs, et `catch (err: any)` où l'erreur est **utilisée** (`alert(err?.message)`) — pas de bloc vide/silencieux. Le supprimer partiellement casserait les contrats de réponse externes ; risque > bénéfice.
+
+**Tests après Phase 7 :** 15/15 business, 11/11 arch, 17/17 backend, 7/7 vitest, builds frontend/backend ✅.

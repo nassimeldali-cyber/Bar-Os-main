@@ -2,6 +2,7 @@ import { Controller, Get, Param, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { SupabaseService } from '../../database/supabase.service';
 import { CacheService } from '../../cache/cache.service';
+import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
 
 @ApiTags('dashboard')
 @ApiBearerAuth()
@@ -11,7 +12,7 @@ export class DashboardController {
 
   /** Manager KPIs — short-lived cached (15s), computed from authoritative DB. */
   @Get()
-  async summary(@Param('restaurantId') restaurantId: string, @Req() req: any) {
+  async summary(@Param('restaurantId') restaurantId: string, @Req() req: AuthenticatedRequest) {
     const cacheKey = `baros:api:dash:${restaurantId}`;
     const cached = await this.cache.get<Record<string, unknown>>(cacheKey);
     if (cached) return { ...cached, _cached: true };

@@ -4,6 +4,7 @@ import { SupabaseService } from '../../database/supabase.service';
 import { CacheService } from '../../cache/cache.service';
 import { CurrentUser, AuthUser, Roles } from '../../common/guards/auth.guard';
 import { unwrap } from '../../common/supabase.helpers';
+import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
 
 @ApiTags('restaurants')
 @ApiBearerAuth()
@@ -13,7 +14,7 @@ export class RestaurantsController {
 
   /** Restaurants the caller belongs to. */
   @Get('mine')
-  async mine(@Req() req: any) {
+  async mine(@Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     const { data, error } = await sb
       .from('restaurant_users')
@@ -24,7 +25,7 @@ export class RestaurantsController {
   }
 
   @Get(':id')
-  async get(@Param('id') id: string, @Req() req: any) {
+  async get(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     const data = unwrap(await sb.from('restaurants').select('*').eq('id', id).maybeSingle(), 'Restaurant not found');
     return data;
@@ -33,7 +34,7 @@ export class RestaurantsController {
   /** Manager-only restaurant settings update (wifi, contact info...). */
   @Patch(':restaurantId')
   @Roles('MANAGER')
-  async update(@Param('restaurantId') restaurantId: string, @Body() body: Record<string, unknown>, @Req() req: any) {
+  async update(@Param('restaurantId') restaurantId: string, @Body() body: Record<string, unknown>, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     const allowed = ['name', 'address', 'phone', 'wifi_ssid', 'wifi_password', 'logo_url', 'tagline', 'tax_rate', 'currency'];
     const safe = Object.fromEntries(Object.entries(body).filter(([k]) => allowed.includes(k)));

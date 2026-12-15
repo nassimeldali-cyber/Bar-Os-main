@@ -38,8 +38,9 @@
 
 ### 2.3 Type & qualité
 - `tsconfig` frontend/backend : `strict` partiel (backend `noImplicitAny:false`, `strictNullChecks:true`). `frontend` n'active pas `strict` non plus — **recommandation** (non bloquant, voir §5).
+- **Typage des requêtes (Phase 7)** : ajout de `AuthenticatedRequest` dans `auth.guard.ts` ; `@Req() req: any` (35 occ.) remplacé par le type + `import type` (évitait TS1272 sur paramètres décorés). Comportement runtime identique.
+- `any` restants (acceptés aux frontières, non bloquant) : réponses Supabase/Edge (`unwrap` générique, `data: any`), `import.meta.env`, mocks Jest, et `catch (err: any)` **utilisés** (`alert(err?.message)`) — pas de catch vide/silencieux. Supprimer ces `any` casserait les contrats de réponse externes (risque > bénéfice).
 - Warnings lint restants (0 erreur) : `react-hooks/exhaustive-deps` sur `useEffect`/`useMemo` (dépendances intentionnelles pour invalidation temps réel via `lastEventTimestamp`), `react-refresh/only-export-components` sur les contexts (pattern légitime : composant + hook/constantes).
-- `any` restants : tests (explicitement mocks), `EdgeResult<T = any>`, `EdgeResult`/`invoke` génériques — acceptés aux frontières (responses externes), pas dans la logique métier.
 
 ### 2.4 Performance
 - Bundle initial Vite : **575 kB** (avant) → **327 kB** (après) avec code splitting des vues + chunks vendor supabase/icons. Aucun chunk > 500 kB.

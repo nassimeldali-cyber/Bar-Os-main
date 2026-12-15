@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { SupabaseService } from '../../database/supabase.service';
 import { CurrentUser } from '../../common/guards/auth.guard';
 import type { AuthUser } from '../../common/guards/auth.guard';
+import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
 
 @ApiTags('auth')
 @ApiBearerAuth()
@@ -12,7 +13,7 @@ export class AuthController {
 
   /** Current user profile + restaurant memberships (role per restaurant). */
   @Get('me')
-  async me(@CurrentUser() user: AuthUser, @Req() req: any) {
+  async me(@CurrentUser() user: AuthUser, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     const [{ data: profile }, { data: memberships }] = await Promise.all([
       sb.from('profiles').select('*').eq('id', user.id).maybeSingle(),

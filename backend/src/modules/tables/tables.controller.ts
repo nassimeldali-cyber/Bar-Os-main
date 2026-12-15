@@ -6,6 +6,7 @@ import { CacheService } from '../../cache/cache.service';
 import { CurrentUser, Roles } from '../../common/guards/auth.guard';
 import type { AuthUser } from '../../common/guards/auth.guard';
 import { unwrap } from '../../common/supabase.helpers';
+import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
 
 @ApiTags('tables')
 @ApiBearerAuth()
@@ -14,7 +15,7 @@ export class TablesController {
   constructor(private readonly supabase: SupabaseService, private readonly cache: CacheService) {}
 
   @Get()
-  async list(@Param('restaurantId') restaurantId: string, @Query('includeInactive') includeInactive: string, @Req() req: any) {
+  async list(@Param('restaurantId') restaurantId: string, @Query('includeInactive') includeInactive: string, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     let q = sb.from('tables').select('*').eq('restaurant_id', restaurantId).order('table_number');
     if (includeInactive !== 'true') q = q.eq('is_active', true);
@@ -23,7 +24,7 @@ export class TablesController {
 
   @Post()
   @Roles('MANAGER')
-  async create(@Param('restaurantId') restaurantId: string, @Body() body: any, @Req() req: any) {
+  async create(@Param('restaurantId') restaurantId: string, @Body() body: any, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     // Whitelist: never trust client-supplied id/qr_token/restaurant_id/status.
     const allowed = ['table_number', 'zone', 'capacity', 'is_active'];
@@ -36,7 +37,7 @@ export class TablesController {
 
   @Patch(':tableId')
   @Roles('MANAGER')
-  async update(@Param('restaurantId') restaurantId: string, @Param('tableId') tableId: string, @Body() body: any, @Req() req: any) {
+  async update(@Param('restaurantId') restaurantId: string, @Param('tableId') tableId: string, @Body() body: any, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     const { id, restaurant_id, qr_token, ...safe } = body ?? {};
     void id; void restaurant_id; void qr_token; // qr_token rotation goes through dedicated flow
@@ -51,7 +52,7 @@ export class TablesController {
   /** Rotate the table QR token (invalidates printed codes). Manager only. */
   @Post(':tableId/rotate-qr')
   @Roles('MANAGER')
-  async rotateQr(@Param('restaurantId') restaurantId: string, @Param('tableId') tableId: string, @Req() req: any, @CurrentUser() caller: AuthUser) {
+  async rotateQr(@Param('restaurantId') restaurantId: string, @Param('tableId') tableId: string, @Req() req: AuthenticatedRequest, @CurrentUser() caller: AuthUser) {
     const sb = this.supabase.userClient(req.headers.authorization);
     const newToken = randomUUID();
     const data = unwrap(
@@ -74,7 +75,7 @@ export class TablesController {
 
   @Delete(':tableId')
   @Roles('MANAGER')
-  async remove(@Param('restaurantId') restaurantId: string, @Param('tableId') tableId: string, @Req() req: any) {
+  async remove(@Param('restaurantId') restaurantId: string, @Param('tableId') tableId: string, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     unwrap(await sb.from('tables').delete().eq('id', tableId).eq('restaurant_id', restaurantId).select('id').single(), 'Table not found');
     await this.cache.del(this.cache.menuKey(restaurantId));

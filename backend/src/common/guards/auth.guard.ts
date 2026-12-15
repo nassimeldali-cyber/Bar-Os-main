@@ -7,6 +7,13 @@ export interface AuthUser {
   email?: string;
 }
 
+/** Authenticated HTTP request: JwtAuthGuard attaches `user` and the raw bearer header. */
+export interface AuthenticatedRequest {
+  user: AuthUser;
+  headers: { authorization?: string };
+  [key: string]: unknown;
+}
+
 export const Public = () => SetMetadata('isPublic', true);
 export const Roles = (...roles: string[]) => SetMetadata('roles', roles);
 

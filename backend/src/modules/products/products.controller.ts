@@ -4,6 +4,7 @@ import { SupabaseService } from '../../database/supabase.service';
 import { CacheService } from '../../cache/cache.service';
 import { Roles } from '../../common/guards/auth.guard';
 import { unwrap } from '../../common/supabase.helpers';
+import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
 
 @ApiTags('products')
 @ApiBearerAuth()
@@ -12,7 +13,7 @@ export class ProductsController {
   constructor(private readonly supabase: SupabaseService, private readonly cache: CacheService) {}
 
   @Get()
-  async list(@Param('restaurantId') restaurantId: string, @Query('available') available: string, @Req() req: any) {
+  async list(@Param('restaurantId') restaurantId: string, @Query('available') available: string, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     let q = sb.from('products').select('*').eq('restaurant_id', restaurantId).order('display_order');
     if (available === 'true') q = q.eq('available', true);
@@ -21,7 +22,7 @@ export class ProductsController {
 
   @Post()
   @Roles('MANAGER')
-  async create(@Param('restaurantId') restaurantId: string, @Body() body: any, @Req() req: any) {
+  async create(@Param('restaurantId') restaurantId: string, @Body() body: any, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     const { id, restaurant_id, created_at, updated_at, ...safe } = body ?? {};
     void id; void restaurant_id; void created_at; void updated_at;
@@ -32,7 +33,7 @@ export class ProductsController {
 
   @Patch(':productId')
   @Roles('MANAGER')
-  async update(@Param('restaurantId') restaurantId: string, @Param('productId') productId: string, @Body() body: any, @Req() req: any) {
+  async update(@Param('restaurantId') restaurantId: string, @Param('productId') productId: string, @Body() body: any, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     const { id, restaurant_id, created_at, ...safe } = body ?? {};
     void id; void restaurant_id; void created_at;
@@ -46,7 +47,7 @@ export class ProductsController {
 
   @Patch(':productId/availability')
   @Roles('MANAGER')
-  async setAvailability(@Param('restaurantId') restaurantId: string, @Param('productId') productId: string, @Body() body: { available: boolean }, @Req() req: any) {
+  async setAvailability(@Param('restaurantId') restaurantId: string, @Param('productId') productId: string, @Body() body: { available: boolean }, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     const data = unwrap(
       await sb.from('products').update({ available: Boolean(body?.available), updated_at: new Date().toISOString() }).eq('id', productId).eq('restaurant_id', restaurantId).select().single(),
@@ -58,7 +59,7 @@ export class ProductsController {
 
   @Delete(':productId')
   @Roles('MANAGER')
-  async remove(@Param('restaurantId') restaurantId: string, @Param('productId') productId: string, @Req() req: any) {
+  async remove(@Param('restaurantId') restaurantId: string, @Param('productId') productId: string, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     unwrap(await sb.from('products').delete().eq('id', productId).eq('restaurant_id', restaurantId).select('id').single(), 'Product not found');
     await this.cache.del(this.cache.menuKey(restaurantId));
