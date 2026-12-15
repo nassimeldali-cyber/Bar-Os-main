@@ -41,6 +41,13 @@ Deno.serve(async (req) => {
   if (!isValidUuid(qrToken)) return json({ error: "Valid qr_token UUID is required" }, 400);
 
   const ip = clientIp(req);
+  // Two limiters: per IP+token AND per IP alone — otherwise rotating fake
+  // qr_tokens would give each attempt a fresh bucket (rate-limit bypass).
+  const ipRl = await checkRateLimit(`qr-mutate-ip:${action}`, `ip:${ip}`, LIMITS[action].requests * 3, LIMITS[action].window);
+  if (!ipRl.allowed) {
+    log("warn", "ratelimit.blocked", { rid, fn: "qr-mutate", action, ip, scope: "ip" });
+    return json({ error: "Too many requests", retry_after_seconds: ipRl.retryAfterSeconds }, 429, { "Retry-After": String(ipRl.retryAfterSeconds) });
+  }
   const rl = await checkRateLimit(`qr-mutate:${action}`, `ip:${ip}:tok:${qrToken.slice(0, 8)}`, LIMITS[action].requests, LIMITS[action].window);
   if (!rl.allowed) {
     log("warn", "ratelimit.blocked", { rid, fn: "qr-mutate", action, ip });

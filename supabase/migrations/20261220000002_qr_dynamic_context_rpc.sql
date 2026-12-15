@@ -38,7 +38,7 @@ BEGIN
 
     IF NOT FOUND THEN
         RETURN jsonb_build_object(
-            'table_id', v_table.id,
+            'table', to_jsonb(v_table),
             'session', NULL,
             'orders', '[]'::jsonb
         );
@@ -74,7 +74,7 @@ BEGIN
     ) sub;
 
     RETURN jsonb_build_object(
-        'table_id', v_table.id,
+        'table', to_jsonb(v_table),
         'session', to_jsonb(v_session),
         'orders', v_orders
     );

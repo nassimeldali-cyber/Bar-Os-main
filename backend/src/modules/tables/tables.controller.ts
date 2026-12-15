@@ -25,7 +25,10 @@ export class TablesController {
   @Roles('MANAGER')
   async create(@Param('restaurantId') restaurantId: string, @Body() body: any, @Req() req: any) {
     const sb = this.supabase.userClient(req.headers.authorization);
-    const row = { restaurant_id: restaurantId, ...body };
+    // Whitelist: never trust client-supplied id/qr_token/restaurant_id/status.
+    const allowed = ['table_number', 'zone', 'capacity', 'is_active'];
+    const safe = Object.fromEntries(Object.entries(body ?? {}).filter(([k]) => allowed.includes(k)));
+    const row = { restaurant_id: restaurantId, ...safe };
     const data = unwrap(await sb.from('tables').insert(row).select().single());
     await this.cache.del(this.cache.menuKey(restaurantId));
     return data;

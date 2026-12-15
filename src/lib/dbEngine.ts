@@ -181,12 +181,13 @@ class DatabaseEngine {
   private currentRestaurantId: string | null = null;
   private currentQrToken: string | null = null;
   private realtimeChannels: any[] = [];
+  private realtimeScope: string | null = null;
   private testMode = false;
   private isRefreshing = false;
 
   constructor() {
     this.state = this.loadState();
-    this.setupSupabaseRealtime();
+    this.syncRealtimeScope();
     void this.tryHydrateFromSupabase();
   }
 
@@ -344,6 +345,7 @@ class DatabaseEngine {
       if (payload.restaurant) {
         this.currentRestaurantId = payload.restaurant.id;
         this.upsertLocalItem(this.state.restaurants, payload.restaurant);
+        this.syncRealtimeScope();
       }
 
       if (payload.table) {
@@ -417,7 +419,28 @@ class DatabaseEngine {
     }
   }
 
-  private setupSupabaseRealtime(): void {
+  /**
+   * (Re)creates realtime channels scoped to the active restaurant.
+   * SECURITY: subscriptions are FILTERED by restaurant_id — without this,
+   * every connected client would receive postgres_changes payloads for ALL
+   * tenants (cross-restaurant data exposure via realtime).
+   */
+  private syncRealtimeScope(): void {
+    if (!isSupabaseConfigured || !supabase) return;
+    const scope = this.currentRestaurantId || this.getRestaurantId();
+    if (scope === this.realtimeScope) return;
+    this.realtimeScope = scope;
+    this.realtimeChannels.forEach((ch) => {
+      try {
+        void supabase!.removeChannel(ch);
+      } catch {}
+    });
+    this.realtimeChannels = [];
+    if (!scope) return;
+    this.setupSupabaseRealtime(scope);
+  }
+
+  private setupSupabaseRealtime(scope: string): void {
     if (!isSupabaseConfigured || !supabase) return;
 
     const tableMap: Record<string, RealtimeEventType> = {
@@ -435,8 +458,17 @@ class DatabaseEngine {
 
     Object.entries(tableMap).forEach(([tbl, eventType]) => {
       const channel = supabase!
-        .channel(`public:${tbl}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: tbl }, async (payload) => {
+        .channel(`public:${tbl}:${scope}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: tbl,
+            // restaurants is keyed by id; every other table has restaurant_id.
+            filter: tbl === 'restaurants' ? `id=eq.${scope}` : `restaurant_id=eq.${scope}`,
+          },
+          async (payload) => {
           const sessionRes = await supabase!.auth.getSession();
           if (sessionRes.data?.session) {
             await this.refreshStateFromSupabase();
@@ -557,6 +589,7 @@ class DatabaseEngine {
       broadcastEvent('SESSION_UPDATED', { source: 'supabase_hydration' });
       broadcastEvent('TABLE_STATUS_CHANGED', {});
       broadcastEvent('MENU_UPDATED', {});
+      this.syncRealtimeScope();
     } catch (e) {
       console.warn('[Supabase] Refresh failed, preserving local cache', e);
     } finally {
@@ -645,6 +678,7 @@ class DatabaseEngine {
 
   public setRestaurant(restaurantId: string): void {
     this.currentRestaurantId = restaurantId;
+    this.syncRealtimeScope();
     if (this.isRemoteActive()) {
       void this.tryHydrateFromSupabase();
     }

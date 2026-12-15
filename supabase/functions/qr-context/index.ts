@@ -4,7 +4,7 @@
  * GET/POST { qr_token }
  *
  * Cache-aside strategy:
- *   - STATIC payload (restaurant, table, categories, products) is cached in
+ *   - STATIC payload (restaurant, categories, products) is cached in
  *     Upstash Redis for MENU_TTL_SECONDS, keyed per restaurant.
  *   - DYNAMIC payload (active session + orders) is ALWAYS fetched fresh via
  *     the get_qr_dynamic_context SECURITY DEFINER RPC — orders/sessions are
@@ -31,9 +31,11 @@ function supabaseAnon(req: Request) {
   });
 }
 
+// SECURITY: `table` is deliberately EXCLUDED — it is per-QR-token, not
+// per-restaurant. Caching it under the restaurant key would leak one table's
+// row (including its qr_token) to every other table of the restaurant.
 interface StaticContext {
   restaurant: unknown;
-  table: unknown;
   categories: unknown[];
   products: unknown[];
 }
@@ -87,9 +89,24 @@ Deno.serve(async (req) => {
 
     if (staticPayload) {
       // Cache hit: fetch ONLY the volatile session/orders slice.
-      const { data: dyn, error: dynErr } = await sb.rpc("get_qr_dynamic_context", { p_qr_token: qrToken });
-      if (dynErr) throw dynErr;
-      const payload = { ...staticPayload, session: dyn?.session ?? null, orders: dyn?.orders ?? [] };
+      // Fallback to the full RPC if the dynamic-context function is not yet
+      // deployed (migration 20261220000002 pending) or errors.
+      let dyn: any = null;
+      const { data: dynData, error: dynErr } = await sb.rpc("get_qr_dynamic_context", { p_qr_token: qrToken });
+      if (!dynErr && dynData) {
+        dyn = dynData;
+      } else {
+        const { data: full, error: fullErr } = await sb.rpc("get_qr_table_context", { p_qr_token: qrToken });
+        if (fullErr) throw fullErr;
+        if (!full?.restaurant?.id) return json({ error: full?.error ?? "Table not found" }, 404, { "x-request-id": rid });
+        dyn = { table: full.table, session: full.session, orders: full.orders };
+      }
+      const payload = {
+        ...staticPayload,
+        table: dyn?.table ?? null,
+        session: dyn?.session ?? null,
+        orders: dyn?.orders ?? [],
+      };
       return json(payload, 200, {
         "x-cache": "hit",
         "x-request-id": rid,
@@ -108,7 +125,6 @@ Deno.serve(async (req) => {
     restaurantId = full.restaurant.id as string;
     const staticPart: StaticContext = {
       restaurant: full.restaurant,
-      table: full.table,
       categories: full.categories ?? [],
       products: full.products ?? [],
     };

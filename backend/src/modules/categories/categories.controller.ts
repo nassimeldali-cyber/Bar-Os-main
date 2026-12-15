@@ -21,7 +21,9 @@ export class CategoriesController {
   @Roles('MANAGER')
   async create(@Param('restaurantId') restaurantId: string, @Body() body: any, @Req() req: any) {
     const sb = this.supabase.userClient(req.headers.authorization);
-    const data = unwrap(await sb.from('categories').insert({ restaurant_id: restaurantId, ...body }).select().single());
+    const { id, restaurant_id, ...safe } = body ?? {};
+    void id; void restaurant_id;
+    const data = unwrap(await sb.from('categories').insert({ restaurant_id: restaurantId, ...safe }).select().single());
     await this.cache.del(this.cache.menuKey(restaurantId));
     return data;
   }
