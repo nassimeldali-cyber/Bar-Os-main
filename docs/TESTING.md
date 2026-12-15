@@ -1,6 +1,6 @@
 # Guide des Tests & Scénarios Critiques
 
-> Le banc `src/lib/testRunner.ts` valide le moteur local de démonstration. Il ne teste ni Supabase, ni les politiques RLS, ni la concurrence entre appareils; ces validations sont nécessaires avant une mise en production.
+> Le banc `frontend/src/lib/testRunner.ts` valide le moteur local de démonstration. Il ne teste ni Supabase, ni les politiques RLS, ni la concurrence entre appareils; ces validations sont nécessaires avant une mise en production.
 
 ## 1. Les 15 Scénarios de Test Exigés (Section 31)
 
@@ -23,4 +23,4 @@
 ## 2. Exécution du banc de test automatisé
 L'application intègre une suite de tests automatisés accessible :
 - Directement dans le tableau de bord Manager (onglet "Tests & Diagnostics") avec affichage vert/rouge et temps de réponse pour chaque test.
-- Via le runner TypeScript `src/lib/testRunner.ts`.
+- Via le runner TypeScript `frontend/src/lib/testRunner.ts`.

@@ -3,7 +3,7 @@
  * Verifies the 15 critical scenarios from Section 31
  */
 
-import { runAllTests } from '../src/lib/testRunner.ts';
+import { runAllTests } from '../frontend/src/lib/testRunner.ts';
 
 async function main() {
   console.log('\n======================================================');

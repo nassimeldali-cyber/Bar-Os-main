@@ -1,6 +1,5 @@
 import { JwtAuthGuard, RolesGuard } from './auth.guard';
 import { UnauthorizedException, ForbiddenException } from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
 
 function ctx(req: any) {
   return {
@@ -39,7 +38,7 @@ describe('JwtAuthGuard', () => {
 });
 
 describe('RolesGuard', () => {
-  const reflector = { getAllAndOverride: jest.fn() };
+  const reflector = { getAllAndOverride: jest.fn() } as any;
   const supabase: any = { userClient: jest.fn() };
 
   it('passes when no roles required', async () => {

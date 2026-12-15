@@ -40,6 +40,29 @@
 | Frontend LCP/INP/CLS | **NOT TESTED** | pas de Lighthouse exécuté ; bundle Vite build ✅ |
 | EXPLAIN ANALYZE | **NOT TESTED** | nécessite accès SQL direct au projet |
 
+## Optimisations frontend récentes (cleanup décembre 2026)
+
+| Optimisation | Avant | Après | Preuve |
+|---|---|---|---|
+| Bundle principal (JS) | 575.70 kB / 160.07 kB gzip | **327.17 kB / 92.66 kB gzip** | `npm run build` |
+| Chunk > 500 kB | ⚠️ warning actif | ✅ plus de warning | sortie build |
+| ServerView | inclus dans main | chunk lazy 22.77 kB / 5.32 kB gzip | `assets/ServerView-*.js` |
+| ManagerView | inclus dans main | chunk lazy 87.84 kB / 24.04 kB gzip | `assets/ManagerView-*.js` |
+| `@supabase/supabase-js` | inclus dans main | chunk vendor 229.25 kB / 60.48 kB gzip | `assets/supabase-*.js` |
+| `lucide-react` | inclus dans main | chunk vendor 22.05 kB / 8.35 kB gzip | `assets/icons-*.js` |
+
+Effet : le chemin de chargement initial (root → ClientView) ne télécharge plus ManagerView (88 kB) ni le Supabase client dans le même paquet ; ils sont chargés à la demande. Le bundle initial est divisé en 7 chunks, aucun > 500 kB.
+
+## Optimisations de code supprimées (dead code)
+
+- État mort `onlyAvailable`/`setOnlyAvailable` dans `ClientView` (jamais défini à `true` ; filtre inatteignable) supprimé + retiré du `useMemo`.
+- Import `Info` inutilisé (`ClientView`), `LogOut` inutilisé (`ManagerView`) supprimés.
+- `firstOrderId` non lu (`testRunner.ts`) supprimé.
+- Bindings `catch (e)`/`catch (err)` non référencés convertis en `catch {}` optionnel (RealtimeContext, testRunner) — zéro variante silencieuse ajoutée.
+- Corrections typecheck backend : `auth.guard.spec.ts` mock `Reflector` casté proprement (3 erreurs TS2345 résolues).
+
+**Tests après optimisation :** 15/15 business, 11/11 arch, 17/17 backend, 7/7 vitest — tous verte.
+
 ## Recommandations
 
 1. **Provisionner Upstash** puis déployer `qr-context`/`qr-mutate`/`menu-invalidate` → re-mesurer : attendu menu caché p95 < 200 ms.
@@ -47,3 +70,4 @@
 3. **Créer un 2e restaurant + comptes test** pour les tests cross-tenant et charge multi-tenant.
 4. Régler `PGOPTIONS`/pool côté Supabase si p95 anon reste > 400 ms sous charge.
 5. Ajouter `pg_stat_statements` et surveiller les requêtes > 100 ms.
+6. Re-mesurer le bundle après toute ajout de dépendance statique dans `ClientView` (le chunk initial doit rester < 400 kB).

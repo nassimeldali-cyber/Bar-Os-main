@@ -10,14 +10,17 @@ Prototype de démonstration pour la commande client par QR Code, le suivi des se
 
 ### 1. Installation des dépendances
 ```bash
-npm install
+npm install                  # racine : scripts outillage (tsx, supabase-js)
+cd frontend && npm install   # SPA React/Vite
+cd ..
 ```
 
 ### 2. Lancement en mode développement
 ```bash
-npm run dev
+npm run dev        # délègue à frontend/ → http://localhost:3000
+# ou : cd frontend && npm run dev
 ```
-L'application est servie sur `http://localhost:3000`.
+L'application est servie sur `http://localhost:3000`. Le backend NestJS se lance avec `cd backend && npm run start:dev` (port 3001) ; le frontend l'utilise quand `frontend/.env` définit `VITE_API_BASE_URL` (voir `frontend/.env.example`).
 
 ---
 
@@ -89,7 +92,7 @@ API REST dédiée (`/api/v1`), déployable indépendamment. Supabase reste la so
 
 - Modules : auth, restaurants, tables, categories, products, sessions, orders, payments, service-requests, notifications, dashboard, staff, audit-logs, health.
 - Upstash Redis : cache dashboard/menu + rate limiting (optionnel, fail-open).
-- Le frontend l'utilise via `src/lib/api/backendClient.ts` quand `VITE_API_URL` est défini (migration incrémentale — le chemin Supabase direct reste le fallback).
+- Le frontend l'utilise via `frontend/src/lib/api/backendClient.ts` quand `VITE_API_BASE_URL` est défini (migration incrémentale — le chemin Supabase direct reste le fallback).
 
 ---
 
@@ -106,4 +109,4 @@ L'application racine (Vite + React) est déployable telle quelle sur Render en *
 4. (Optionnel) Définir les variables d'environnement `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY` (déjà renseignées dans `render.yaml`). Si elles sont vides, l'application fonctionne en mode `localStorage`.
 5. **Create Static Site** → l'URL publique est de la forme `https://bar-lounge-saas.onrender.com`.
 
-> Note : `restaurant-saas/` (NestJS + Next.js) n'est **pas** déployé par cette configuration — c'est un squelette séparé et incomplet. Seule l'application racine est servie.
+> Note : le sous-projet dormant `restaurant-saas/` (NestJS + Next.js) a été retiré du dépôt lors du cleanup de décembre 2026 ; seul l'application racine (`frontend/` + `api/` + `backend/`) est servie et maintenue.

@@ -2,7 +2,7 @@
  * Architecture test runner — cache keys, state machine, contracts.
  * Run: npm run test:arch
  */
-import { runArchTests } from '../src/lib/archTests.ts';
+import { runArchTests } from '../frontend/src/lib/archTests.ts';
 
 async function main() {
   console.log('\n======================================================');

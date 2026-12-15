@@ -69,7 +69,7 @@ supabase functions deploy qr-context qr-mutate menu-invalidate
 - `supabase/functions/_shared/upstash.ts` — Redis client, cache-aside, ratelimit, metrics
 - `supabase/functions/_shared/keys.ts` — tenant-scoped cache keys (pure, unit-tested)
 - `supabase/functions/_shared/http.ts` — CORS, JSON, client IP, request ids, JSON logs
-- `src/lib/api/edgeFunctions.ts` — typed client + graceful fallback
-- `src/lib/domain/orderStatus.ts` — order state machine (mirrors SQL RPC)
-- `src/lib/observability/logger.ts` — structured logs + metrics (`remote.*` ops)
-- `src/lib/repositories/interfaces.ts` — repository contracts (DIP)
+- `frontend/src/lib/api/edgeFunctions.ts` — typed client + graceful fallback
+- `frontend/src/lib/domain/orderStatus.ts` — order state machine (mirrors SQL RPC)
+- `frontend/src/lib/observability/logger.ts` — structured logs + metrics (`remote.*` ops)
+- `frontend/src/lib/repositories/interfaces.ts` — repository contracts (DIP)

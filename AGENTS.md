@@ -10,10 +10,10 @@ Points d'attention capitaux :
 5. **Multi-restaurant étanche** : toute requête doit être scellée par `restaurant_id`.
 
 ## 2. Structure des Fichiers Clés
-- `src/types/database.ts` : Définitions TypeScript strictes des entités.
-- `src/lib/dbEngine.ts` : Moteur de base de données relationnelle locale & proxy Supabase avec notifications BroadcastChannel et transactions atomiques.
-- `src/lib/supabaseClient.ts` : Client Supabase officiel.
-- `src/lib/testRunner.ts` : Suite de tests couvrant les 15 scénarios critiques.
-- `src/context/AuthContext.tsx` : Fournisseur de contexte d'authentification Manager & Serveur.
-- `src/context/RealtimeContext.tsx` : Abonnements en direct (Commandes, Additions, Service, Tables).
+- `frontend/src/types/database.ts` : Définitions TypeScript strictes des entités.
+- `frontend/src/lib/dbEngine.ts` : Moteur de base de données relationnelle locale & proxy Supabase avec notifications BroadcastChannel et transactions atomiques.
+- `frontend/src/lib/supabaseClient.ts` : Client Supabase officiel.
+- `frontend/src/lib/testRunner.ts` : Suite de tests couvrant les 15 scénarios critiques.
+- `frontend/src/context/AuthContext.tsx` : Fournisseur de contexte d'authentification Manager & Serveur.
+- `frontend/src/context/RealtimeContext.tsx` : Abonnements en direct (Commandes, Additions, Service, Tables).
 - `supabase/migrations/` : Scripts SQL PostgreSQL complets.

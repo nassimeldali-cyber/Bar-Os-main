@@ -62,7 +62,7 @@ L'audit a identifié et corrigé **3 vulnérabilités réelles** (1 critique, 1 
 | R2 | Realtime `postgres_changes` : le respect RLS côté Supabase Realtime dépend de la config projet | Moyen | nécessite 2 sessions authentifiées |
 | R3 | `notifications` UPDATE policy : un staff peut modifier le contenu d'une notification de son restaurant | Bas | portée limitée au restaurant |
 | R4 | Mode démo localStorage ignore le mot de passe | Informationnel | assumé (démo explicite, pas de vraie auth) |
-| R5 | `restaurant-saas/` squelette contient d'anciens `.env.example` | Informationnel | non déployé ; à supprimer |
+| R5 | Sous-projet dormant `restaurant-saas/` supprimé (retiré de `main`) | Fermé | Projet non déployé et hors périmètre actif ; retiré lors du cleanup de décembre 2026
 
 ## Recommandations
 

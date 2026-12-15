@@ -19,7 +19,7 @@
  * 
  * The service role key is read from:
  * - SUPABASE_SERVICE_ROLE_KEY environment variable, OR
- * - restaurant-saas/backend/.env file (SUPABASE_SERVICE_ROLE_KEY=...)
+ * - root .env file (SUPABASE_SERVICE_ROLE_KEY=...)
  * - Do NOT hardcode secrets in this script
  */
 
@@ -27,11 +27,10 @@ import 'dotenv/config';
 import { createClient } from '@supabase/supabase-js';
 import { writeFileSync, readFileSync, existsSync } from 'fs';
 import { resolve } from 'path';
-import { config } from 'dotenv';
 
-// Load backend .env for service role key if not in environment
-config();
-config({ path: resolve('restaurant-saas/backend/.env') });
+// Load environment from the root .env (primary) for the service role key.
+// NOTE: The dormant restaurant-saas/ project has been removed; do not read
+// legacy .env paths. Supply SUPABASE_SERVICE_ROLE_KEY via environment or root .env.
 
 const supabaseUrl: string = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
 const serviceKey: string = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -83,7 +82,7 @@ async function main() {
   if (listErr) console.log('   List users error:', listErr.message);
   
   for (const staff of demoStaff) {
-    const existingUser = existingUsers?.find(u => u.email === staff.email);
+    const existingUser = (existingUsers as { id: string; email?: string }[] | undefined)?.find(u => u.email === staff.email);
     
     if (existingUser) {
       console.log(`   [SKIP] ${staff.email} — already exists (${existingUser.id})`);
