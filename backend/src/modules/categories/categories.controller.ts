@@ -1,0 +1,51 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post, Req } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { SupabaseService } from '../../database/supabase.service';
+import { CacheService } from '../../cache/cache.service';
+import { Roles } from '../../common/guards/auth.guard';
+import { unwrap } from '../../common/supabase.helpers';
+
+@ApiTags('categories')
+@ApiBearerAuth()
+@Controller('restaurants/:restaurantId/categories')
+export class CategoriesController {
+  constructor(private readonly supabase: SupabaseService, private readonly cache: CacheService) {}
+
+  @Get()
+  async list(@Param('restaurantId') restaurantId: string, @Req() req: any) {
+    const sb = this.supabase.userClient(req.headers.authorization);
+    return unwrap(await sb.from('categories').select('*').eq('restaurant_id', restaurantId).order('display_order'));
+  }
+
+  @Post()
+  @Roles('MANAGER')
+  async create(@Param('restaurantId') restaurantId: string, @Body() body: any, @Req() req: any) {
+    const sb = this.supabase.userClient(req.headers.authorization);
+    const data = unwrap(await sb.from('categories').insert({ restaurant_id: restaurantId, ...body }).select().single());
+    await this.cache.del(this.cache.menuKey(restaurantId));
+    return data;
+  }
+
+  @Patch(':categoryId')
+  @Roles('MANAGER')
+  async update(@Param('restaurantId') restaurantId: string, @Param('categoryId') categoryId: string, @Body() body: any, @Req() req: any) {
+    const sb = this.supabase.userClient(req.headers.authorization);
+    const { id, restaurant_id, ...safe } = body ?? {};
+    void id; void restaurant_id;
+    const data = unwrap(
+      await sb.from('categories').update(safe).eq('id', categoryId).eq('restaurant_id', restaurantId).select().single(),
+      'Category not found',
+    );
+    await this.cache.del(this.cache.menuKey(restaurantId));
+    return data;
+  }
+
+  @Delete(':categoryId')
+  @Roles('MANAGER')
+  async remove(@Param('restaurantId') restaurantId: string, @Param('categoryId') categoryId: string, @Req() req: any) {
+    const sb = this.supabase.userClient(req.headers.authorization);
+    unwrap(await sb.from('categories').delete().eq('id', categoryId).eq('restaurant_id', restaurantId).select('id').single(), 'Category not found');
+    await this.cache.del(this.cache.menuKey(restaurantId));
+    return { deleted: true };
+  }
+}

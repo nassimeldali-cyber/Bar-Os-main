@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { dbEngine, generateUUID } from '../../lib/dbEngine';
 import { supabase } from '../../lib/supabaseClient';
+import { backend, isBackendConfigured } from '../../lib/api/backendClient';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
 import { QRCodeModal } from '../common/QRCodeModal';
@@ -203,23 +204,32 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
           alert('Session expirée. Veuillez vous reconnecter.');
           return;
         }
-        const resp = await fetch('/api/staff', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            restaurantId,
+        if (isBackendConfigured) {
+          await backend.staff.create(restaurantId, {
             username: newServerUsername,
             fullName: newServerName,
             email: newServerEmail,
             password: newServerPassword,
-          }),
-        });
-        const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data?.error || 'Erreur lors de la création du serveur');
+          });
+        } else {
+          const resp = await fetch('/api/staff', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              restaurantId,
+              username: newServerUsername,
+              fullName: newServerName,
+              email: newServerEmail,
+              password: newServerPassword,
+            }),
+          });
+          const data = await resp.json();
+          if (!resp.ok) {
+            throw new Error(data?.error || 'Erreur lors de la création du serveur');
+          }
         }
         await dbEngine.refreshStateFromSupabase();
       }
@@ -245,17 +255,21 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
         alert('Session expirée. Veuillez vous reconnecter.');
         return;
       }
-      const resp = await fetch('/api/qr-rotate', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ tableId }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        throw new Error(data?.error || 'Erreur lors de la rotation du QR');
+      if (isBackendConfigured) {
+        await backend.tables.rotateQr(restaurantId, tableId);
+      } else {
+        const resp = await fetch('/api/qr-rotate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ tableId }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data?.error || 'Erreur lors de la rotation du QR');
+        }
       }
       await dbEngine.refreshStateFromSupabase();
     } catch (err: any) {

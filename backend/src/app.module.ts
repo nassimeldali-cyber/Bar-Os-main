@@ -1,0 +1,52 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import configuration from './config/configuration';
+import { DatabaseModule } from './database/database.module';
+import { CacheModule } from './cache/cache.module';
+import { JwtAuthGuard, RolesGuard } from './common/guards/auth.guard';
+import { HealthModule } from './modules/health/health.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { RestaurantsModule } from './modules/restaurants/restaurants.module';
+import { TablesModule } from './modules/tables/tables.module';
+import { CategoriesModule } from './modules/categories/categories.module';
+import { ProductsModule } from './modules/products/products.module';
+import { TableSessionsModule } from './modules/table-sessions/table-sessions.module';
+import { OrdersModule } from './modules/orders/orders.module';
+import { PaymentsModule } from './modules/payments/payments.module';
+import { ServiceRequestsModule } from './modules/service-requests/service-requests.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { StaffModule } from './modules/staff/staff.module';
+import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true, load: [configuration] }),
+    // Global baseline rate limit; tighter limits can be added per-route later.
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
+    DatabaseModule,
+    CacheModule,
+    HealthModule,
+    AuthModule,
+    RestaurantsModule,
+    TablesModule,
+    CategoriesModule,
+    ProductsModule,
+    TableSessionsModule,
+    OrdersModule,
+    PaymentsModule,
+    ServiceRequestsModule,
+    NotificationsModule,
+    DashboardModule,
+    StaffModule,
+    AuditLogsModule,
+  ],
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
+  ],
+})
+export class AppModule {}

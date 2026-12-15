@@ -75,6 +75,22 @@ L'application racine n'est pas encore raccordée à ces migrations. Le déploiem
 ## 🧪 Tests Automatisés
 Les 15 tests critiques (Section 31 du cahier des charges) sont exécutables directement depuis l'interface Manager > onglet **"Tests & Diagnostics"**.
 
+```bash
+npm test          # 15 scénarios métier (moteur local)
+npm run test:arch # tests architecture (cache keys, state machine)
+cd backend && npm test   # tests unitaires NestJS (guards, helpers, cache)
+```
+
+---
+
+## 🏗️ Backend NestJS (`backend/`)
+
+API REST dédiée (`/api/v1`), déployable indépendamment. Supabase reste la source de vérité ; chaque requête s'exécute sous le JWT de l'appelant (RLS préservée). Détails : `backend/README.md`, `docs/UPSTASH_EDGE.md`.
+
+- Modules : auth, restaurants, tables, categories, products, sessions, orders, payments, service-requests, notifications, dashboard, staff, audit-logs, health.
+- Upstash Redis : cache dashboard/menu + rate limiting (optionnel, fail-open).
+- Le frontend l'utilise via `src/lib/api/backendClient.ts` quand `VITE_API_URL` est défini (migration incrémentale — le chemin Supabase direct reste le fallback).
+
 ---
 
 ## 🚀 Déploiement sur Render (site statique)

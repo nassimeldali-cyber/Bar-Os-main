@@ -1,6 +1,38 @@
-# Render Static Site deployment for BarLounge SaaS (root Vite + React app).
-# Builds the Vite app and serves the generated dist/ as a static SPA.
+# Render deployment for BarLounge SaaS.
+# - backend: NestJS API (Node web service), independently deployable.
+# - web:     Vite/React static SPA.
 services:
+  - type: web
+    name: bar-lounge-api
+    runtime: node
+    rootDir: backend
+    buildCommand: npm install && npm run build
+    startCommand: node dist/main
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    branch: master
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3001
+      # Supabase — required. Anon key serves user-scoped (RLS) queries.
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      # Service role — ONLY for staff auth-user provisioning. Server-side only.
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      # Upstash Redis — optional; API degrades gracefully without it.
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      # Public SPA URL for CORS.
+      - key: FRONTEND_URL
+        sync: false
+
   - type: static
     name: bar-lounge-saas
     buildCommand: npm install && npm run build
