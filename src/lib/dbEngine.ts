@@ -30,6 +30,9 @@ import {
   ServiceRequestType
 } from '../types/database';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
+import { fetchQrContext, mutateQr, invalidateMenuCache } from './api/edgeFunctions';
+import { canTransitionOrderStatus } from './domain/orderStatus';
+import { log, metrics, timed } from './observability/logger';
 import { SEED_STATE } from './seedData';
 
 const SYNC_CHANNEL_NAME = 'barlounge_sync_channel';
@@ -60,7 +63,8 @@ export type RealtimeEventType =
   | 'SERVICE_REQUESTED'
   | 'NOTIFICATION_CREATED'
   | 'TABLE_STATUS_CHANGED'
-  | 'MENU_UPDATED';
+  | 'MENU_UPDATED'
+  | 'SYNC_ERROR';
 
 export interface RealtimeEventPayload {
   type: RealtimeEventType;
@@ -141,8 +145,35 @@ export interface DbState {
 
 export const EMPTY_STATE: DbState = SEED_STATE;
 
+/**
+ * Empty state used in live (Supabase) mode. The seed dataset must NEVER be
+ * used as a fallback when Supabase is configured — data comes exclusively
+ * from refreshStateFromSupabase()/hydrateQrTable().
+ */
+const LIVE_EMPTY_STATE: DbState = {
+  restaurants: [],
+  profiles: [],
+  restaurantUsers: [],
+  tables: [],
+  tableSessions: [],
+  serverAssignments: [],
+  categories: [],
+  products: [],
+  orders: [],
+  orderItems: [],
+  payments: [],
+  serviceRequests: [],
+  notifications: [],
+  auditLogs: [],
+  counters: { orderSeq: 1, sessionSeq: 1 }
+};
+
 function cloneSeedState(): DbState {
   return JSON.parse(JSON.stringify(EMPTY_STATE));
+}
+
+function cloneLiveEmptyState(): DbState {
+  return JSON.parse(JSON.stringify(LIVE_EMPTY_STATE));
 }
 
 class DatabaseEngine {
@@ -160,7 +191,12 @@ class DatabaseEngine {
   }
 
   private loadState(): DbState {
-    if (!isSupabaseConfigured && typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
+    if (isSupabaseConfigured) {
+      // Live mode: never fall back to demo seed data. State is hydrated
+      // exclusively from Supabase after authentication / QR token resolution.
+      return cloneLiveEmptyState();
+    }
+    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
       try {
         const raw = window.localStorage.getItem(DEMO_STORAGE_KEY);
         if (raw) {
@@ -201,16 +237,47 @@ class DatabaseEngine {
    */
   private runRemote(label: string, task: () => PromiseLike<{ data?: any; error: any }>): void {
     if (!this.isRemoteActive()) return;
+    const t0 = performance.now();
     Promise.resolve()
-      .then(() => task())
+      .then(() => timed(`remote.${label}`, () => Promise.resolve(task())))
       .then(({ error }) => {
+        metrics.observe(`remote.${label}.wall`, performance.now() - t0);
         if (error) {
-          console.error(`[Supabase] ${label} failed:`, error.message || error);
+          metrics.inc('remote.error');
+          log('error', 'remote.op_failed', { label, error: error.message || String(error) });
+          broadcastEvent('SYNC_ERROR', {
+            label,
+            message: error.message || 'Erreur de synchronisation Supabase'
+          });
+        } else {
+          metrics.inc('remote.ok');
         }
       })
       .catch((err) => {
-        console.error(`[Supabase] ${label} threw:`, err);
+        metrics.inc('remote.error');
+        log('error', 'remote.op_threw', { label, error: err?.message || String(err) });
+        broadcastEvent('SYNC_ERROR', {
+          label,
+          message: err?.message || 'Erreur de synchronisation Supabase'
+        });
       });
+  }
+
+  /**
+   * runRemote variant for menu-affecting writes: after a successful remote
+   * write, best-effort invalidates the qr-context menu cache (Upstash) so
+   * customers see price/availability changes without waiting for TTL.
+   */
+  private runRemoteMenu(
+    label: string,
+    restaurantId: string,
+    task: () => PromiseLike<{ data?: any; error: any }>
+  ): void {
+    this.runRemote(label, async () => {
+      const res = await task();
+      if (!res?.error) void invalidateMenuCache(restaurantId);
+      return res;
+    });
   }
 
   private unwrapResult<T>(
@@ -243,12 +310,26 @@ class DatabaseEngine {
     if (!this.isRemoteActive() || !qrToken) return false;
     this.currentQrToken = qrToken;
     try {
-      const { data, error } = await supabase!.rpc('get_qr_table_context', {
-        p_qr_token: qrToken
-      });
-      if (error || !data) {
-        console.warn('[Supabase] get_qr_table_context failed:', error?.message || 'not found');
+      // Preferred path: qr-context Edge Function serves the static menu from
+      // Upstash Redis and always fetches session/orders fresh. Falls back to
+      // the direct RPC when the function is not deployed or unreachable.
+      const edge = await fetchQrContext(qrToken);
+      let data: any = null;
+      if (edge.ok) {
+        data = edge.data;
+      } else if (!edge.unavailable) {
+        console.warn('[Supabase] qr-context rejected:', edge.error);
         return false;
+      }
+      if (!data) {
+        const { data: rpcData, error } = await supabase!.rpc('get_qr_table_context', {
+          p_qr_token: qrToken
+        });
+        if (error || !rpcData) {
+          console.warn('[Supabase] get_qr_table_context failed:', error?.message || 'not found');
+          return false;
+        }
+        data = rpcData;
       }
 
       const payload = data as {
@@ -364,7 +445,19 @@ class DatabaseEngine {
           } else {
             await this.refreshStateFromSupabase();
           }
-          broadcastEvent(eventType, payload.new || payload);
+
+          // Derive a semantic event type so remote devices get the same
+          // banners/sounds as the originating client.
+          const evt = (payload as any).eventType as string | undefined;
+          const newRow = (payload as any).new as Record<string, unknown> | undefined;
+          let effective: RealtimeEventType = eventType;
+          if (tbl === 'orders' && evt === 'INSERT') effective = 'ORDER_CREATED';
+          else if (tbl === 'service_requests' && evt === 'INSERT') effective = 'SERVICE_REQUESTED';
+          else if (tbl === 'payments' && evt === 'INSERT') effective = 'PAYMENT_PROCESSED';
+          else if (tbl === 'notifications' && evt === 'INSERT') effective = 'NOTIFICATION_CREATED';
+          else if (tbl === 'table_sessions' && evt !== 'DELETE' && newRow?.status === 'ADDITION_REQUESTED') effective = 'BILL_REQUESTED';
+
+          broadcastEvent(effective, newRow || payload);
         })
         .subscribe();
       this.realtimeChannels.push(channel);
@@ -592,7 +685,7 @@ class DatabaseEngine {
     }
 
     if (this.isRemoteActive()) {
-      this.runRemote('restaurants.update', () =>
+      this.runRemoteMenu('restaurants.update', restaurantId, () =>
         supabase!.from('restaurants').update(remotePayload).eq('id', restaurantId)
       );
     }
@@ -804,6 +897,14 @@ class DatabaseEngine {
       (s) => s.table_id === tableId && ['OPEN', 'ADDITION_REQUESTED', 'PAYMENT_PENDING'].includes(s.status)
     );
     if (hasActiveSession) throw new Error('Impossible de supprimer une table avec une session active');
+    const hasHistory =
+      this.state.tableSessions.some((s) => s.table_id === tableId) ||
+      this.state.orders.some((o) => o.table_id === tableId) ||
+      this.state.payments.some((p) => p.table_id === tableId) ||
+      this.state.serviceRequests.some((r) => r.table_id === tableId);
+    if (hasHistory) {
+      throw new Error('Impossible de supprimer une table ayant un historique (sessions, commandes ou paiements). Désactivez-la à la place.');
+    }
     this.state.tables.splice(idx, 1);
     this.runRemote('tables.delete', () => supabase!.from('tables').delete().eq('id', tableId));
     this.logAudit(t.restaurant_id, 'DELETE_TABLE', 'TABLE', tableId, {}, undefined, undefined, true);
@@ -819,6 +920,27 @@ class DatabaseEngine {
 
   public setServerTableAssignments(restaurantId: string, serverId: string, tableIds: string[]) {
     this.getState();
+
+    // The server must be an active member of this restaurant, and every
+    // assigned table must belong to it — prevents cross-tenant assignments.
+    const membership = this.state.restaurantUsers.find(
+      (ru) => ru.restaurant_id === restaurantId && ru.user_id === serverId
+    );
+    if (!membership) {
+      throw new Error("Ce serveur n'appartient pas à cet établissement");
+    }
+    const serverProfile = this.state.profiles.find((p) => p.id === serverId);
+    if (!serverProfile || !serverProfile.is_active) {
+      throw new Error('Ce serveur est désactivé');
+    }
+    const validTableIds = new Set(
+      this.state.tables.filter((t) => t.restaurant_id === restaurantId).map((t) => t.id)
+    );
+    const invalid = tableIds.filter((id) => !validTableIds.has(id));
+    if (invalid.length > 0) {
+      throw new Error('Certaines tables n\'appartiennent pas à cet établissement');
+    }
+
     this.state.serverAssignments = this.state.serverAssignments.filter(
       (a) => a.server_id !== serverId
     );
@@ -1071,18 +1193,33 @@ class DatabaseEngine {
     this.state.notifications.unshift(notif);
 
     if (this.isRemoteActive() && table.qr_token) {
-      this.runRemote('rpc.place_qr_order', async () => {
-        const res = await supabase!.rpc('place_qr_order', {
-          p_qr_token: table.qr_token,
-          p_items: itemsToOrder.map((it) => ({
-            product_id: it.productId,
-            quantity: it.quantity,
-            notes: it.notes || null
-          })),
-          p_notes: customerNotes || null,
-          p_order_id: orderId,
-          p_order_number: orderNumber
+      this.runRemote('edge.qr-mutate:order', async () => {
+        const itemsPayload = itemsToOrder.map((it) => ({
+          product_id: it.productId,
+          quantity: it.quantity,
+          notes: it.notes || null
+        }));
+        // Preferred: rate-limited Edge Function gateway. Fallback: direct RPC.
+        const edge = await mutateQr('order', {
+          qr_token: table.qr_token,
+          items: itemsPayload,
+          notes: customerNotes || null,
+          order_id: orderId
         });
+        let res: { data?: any; error: any };
+        if (!edge.unavailable) {
+          res = edge.ok
+            ? { data: (edge.data as any)?.data ?? edge.data, error: null }
+            : { data: null, error: { message: edge.error || 'Order rejected' } };
+        } else {
+          res = await supabase!.rpc('place_qr_order', {
+            p_qr_token: table.qr_token,
+            p_items: itemsPayload,
+            p_notes: customerNotes || null,
+            p_order_id: orderId,
+            p_order_number: orderNumber
+          });
+        }
         if (!res.error && table.qr_token) {
           void this.hydrateQrTable(table.qr_token);
         }
@@ -1111,6 +1248,10 @@ class DatabaseEngine {
     this.getState();
     const order = this.state.orders.find((o) => o.id === orderId);
     if (!order) throw new Error('Commande introuvable');
+
+    if (!['NEW', 'ACCEPTED'].includes(order.status)) {
+      throw new Error(`Transition invalide : la commande #${order.order_number} ne peut plus être transmise à la caisse (statut ${order.status}).`);
+    }
 
     order.status = 'TRANSMITTED_TO_POS';
     order.pos_transmitted_at = new Date().toISOString();
@@ -1148,6 +1289,10 @@ class DatabaseEngine {
     this.getState();
     const order = this.state.orders.find((o) => o.id === orderId);
     if (!order) throw new Error('Commande introuvable');
+
+    if (!canTransitionOrderStatus(order.status, status)) {
+      throw new Error(`Transition de statut invalide : ${order.status} → ${status} (commande #${order.order_number}).`);
+    }
 
     order.status = status;
     order.updated_at = new Date().toISOString();
@@ -1244,9 +1389,15 @@ class DatabaseEngine {
     this.state.notifications.unshift(notif);
 
     if (this.isRemoteActive() && table?.qr_token) {
-      this.runRemote('rpc.request_qr_bill', () =>
-        supabase!.rpc('request_qr_bill', { p_qr_token: table.qr_token })
-      );
+      this.runRemote('edge.qr-mutate:bill', async () => {
+        const edge = await mutateQr('bill', { qr_token: table.qr_token });
+        if (!edge.unavailable) {
+          return edge.ok
+            ? { data: (edge.data as any)?.data ?? edge.data, error: null }
+            : { data: null, error: { message: edge.error || 'Bill request rejected' } };
+        }
+        return supabase!.rpc('request_qr_bill', { p_qr_token: table.qr_token });
+      });
     } else {
       this.logAudit(session.restaurant_id, 'REQUEST_BILL', 'TABLE_SESSION', sessionId, {
         total: session.total_amount,
@@ -1309,12 +1460,18 @@ class DatabaseEngine {
     this.state.notifications.unshift(notif);
 
     if (this.isRemoteActive() && table.qr_token) {
-      this.runRemote('rpc.create_qr_service_request', () =>
-        supabase!.rpc('create_qr_service_request', {
+      this.runRemote('edge.qr-mutate:service', async () => {
+        const edge = await mutateQr('service', { qr_token: table.qr_token, type });
+        if (!edge.unavailable) {
+          return edge.ok
+            ? { data: (edge.data as any)?.data ?? edge.data, error: null }
+            : { data: null, error: { message: edge.error || 'Service request rejected' } };
+        }
+        return supabase!.rpc('create_qr_service_request', {
           p_qr_token: table.qr_token,
           p_type: type
-        })
-      );
+        });
+      });
     } else {
       this.logAudit(restaurantId, 'SERVICE_REQUEST', 'SERVICE_REQUEST', req.id, {
         type,
@@ -1365,8 +1522,14 @@ class DatabaseEngine {
     const session = this.state.tableSessions.find((s) => s.id === sessionId);
     if (!session) throw new Error('Session introuvable');
 
-    if (session.status === 'PAID' || session.status === 'CLOSED') {
+    if (session.status === 'PAID' || session.status === 'CLOSED' || session.status === 'CANCELLED') {
       throw new Error('Cette session est déjà payée et fermée. Double paiement rejeté.');
+    }
+
+    // A session may only be settled after the customer requested the bill
+    // (mirrors the staff_confirm_payment RPC guard).
+    if (!['ADDITION_REQUESTED', 'PAYMENT_PENDING'].includes(session.status)) {
+      throw new Error("La session doit faire l'objet d'une demande d'addition avant encaissement.");
     }
 
     const table = this.state.tables.find((t) => t.id === session.table_id);
@@ -1479,7 +1642,7 @@ class DatabaseEngine {
       created_at: new Date().toISOString()
     };
     this.state.categories.push(newCat);
-    this.runRemote('categories.insert', () => supabase!.from('categories').insert(newCat));
+    this.runRemoteMenu('categories.insert', restaurantId, () => supabase!.from('categories').insert(newCat));
     this.logAudit(restaurantId, 'CREATE_CATEGORY', 'CATEGORY', newCat.id, { name }, undefined, undefined, true);
     this.persistLocal();
     broadcastEvent('MENU_UPDATED', newCat);
@@ -1494,7 +1657,7 @@ class DatabaseEngine {
     delete safe.id;
     delete safe.restaurant_id;
     Object.assign(c, safe);
-    this.runRemote('categories.update', () => supabase!.from('categories').update(safe).eq('id', categoryId));
+    this.runRemoteMenu('categories.update', c.restaurant_id, () => supabase!.from('categories').update(safe).eq('id', categoryId));
     this.logAudit(c.restaurant_id, 'UPDATE_CATEGORY', 'CATEGORY', categoryId, safe, undefined, undefined, true);
     this.persistLocal();
     broadcastEvent('MENU_UPDATED', c);
@@ -1509,7 +1672,7 @@ class DatabaseEngine {
     if (hasProducts) throw new Error('Impossible de supprimer une catégorie contenant des produits');
     const c = this.state.categories[idx];
     this.state.categories.splice(idx, 1);
-    this.runRemote('categories.delete', () => supabase!.from('categories').delete().eq('id', categoryId));
+    this.runRemoteMenu('categories.delete', c.restaurant_id, () => supabase!.from('categories').delete().eq('id', categoryId));
     this.logAudit(c.restaurant_id, 'DELETE_CATEGORY', 'CATEGORY', categoryId, {}, undefined, undefined, true);
     this.persistLocal();
     broadcastEvent('MENU_UPDATED', c);
@@ -1528,7 +1691,7 @@ class DatabaseEngine {
       updated_at: new Date().toISOString()
     };
     this.state.products.push(newProduct);
-    this.runRemote('products.insert', () => supabase!.from('products').insert(newProduct));
+    this.runRemoteMenu('products.insert', restaurantId, () => supabase!.from('products').insert(newProduct));
     this.logAudit(restaurantId, 'CREATE_PRODUCT', 'PRODUCT', newProduct.id, {
       name: newProduct.name,
       price: newProduct.price
@@ -1550,7 +1713,7 @@ class DatabaseEngine {
     delete safe.id;
     delete safe.restaurant_id;
     Object.assign(p, safe, { updated_at: new Date().toISOString() });
-    this.runRemote('products.update', () =>
+    this.runRemoteMenu('products.update', p.restaurant_id, () =>
       supabase!.from('products').update({ ...safe, updated_at: p.updated_at }).eq('id', productId)
     );
     this.logAudit(p.restaurant_id, 'UPDATE_PRODUCT', 'PRODUCT', productId, safe, undefined, undefined, true);
@@ -1565,7 +1728,7 @@ class DatabaseEngine {
     if (!p) throw new Error('Produit introuvable');
     p.available = !p.available;
     p.updated_at = new Date().toISOString();
-    this.runRemote('products.toggleAvailability', () =>
+    this.runRemoteMenu('products.toggleAvailability', p.restaurant_id, () =>
       supabase!.from('products').update({ available: p.available, updated_at: p.updated_at }).eq('id', productId)
     );
     this.logAudit(p.restaurant_id, 'TOGGLE_PRODUCT_AVAILABILITY', 'PRODUCT', productId, {
@@ -1584,7 +1747,7 @@ class DatabaseEngine {
     if (activeOrder) throw new Error('Impossible de supprimer un produit référencé par des commandes');
     const p = this.state.products[idx];
     this.state.products.splice(idx, 1);
-    this.runRemote('products.delete', () => supabase!.from('products').delete().eq('id', productId));
+    this.runRemoteMenu('products.delete', p.restaurant_id, () => supabase!.from('products').delete().eq('id', productId));
     this.logAudit(p.restaurant_id, 'DELETE_PRODUCT', 'PRODUCT', productId, { name: p.name }, undefined, undefined, true);
     this.persistLocal();
     broadcastEvent('MENU_UPDATED', p);

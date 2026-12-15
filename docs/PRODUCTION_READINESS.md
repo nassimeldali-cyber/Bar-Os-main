@@ -1,5 +1,7 @@
 # Audit de préparation à la mise en production
 
+> **Mise à jour (correctifs appliqués) :** le moteur `dbEngine` utilise désormais Supabase Auth + RPC transactionnelles quand `VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY` sont configurés (le mode localStorage reste un mode démonstration explicite, sans fallback silencieux). Les RPC QR et staff sécurisées existent (`20261205000001`, `20261215000001`), la policy SELECT `restaurants` pour le personnel est corrigée, les transitions de statut et paiements sont validés côté serveur, et le frontend expose les erreurs distantes via une bannière `SYNC_ERROR`. Restent à faire : tests sur instance Supabase réelle, déploiement des fonctions `api/staff`/`api/qr-rotate` (ou migration vers Edge Functions), et vérification multi-appareils.
+
 ## État constaté
 
 Le dépôt contient une démonstration web fonctionnelle en local, mais il n'est pas encore prêt à être utilisé pour gérer le service d'un client réel. L'application active est le projet Vite/React à la racine. Le dossier `restaurant-saas/frontend` est encore le modèle Next.js par défaut et le backend NestJS est incomplet. Les trois parties ne forment donc pas une application intégrée.

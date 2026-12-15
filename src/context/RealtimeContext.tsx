@@ -118,6 +118,12 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
       } else if (payload.type === 'PAYMENT_PROCESSED') {
         playSoundAlert('cash');
+      } else if (payload.type === 'SYNC_ERROR') {
+        setLatestBanner({
+          title: 'Erreur de synchronisation',
+          message: `Une opération n'a pas pu être enregistrée en base: ${payload.data?.message || payload.data?.label || 'erreur inconnue'}`,
+          type: 'SYNC_ERROR'
+        });
       }
     });
 

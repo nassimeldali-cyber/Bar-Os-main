@@ -1,6 +1,6 @@
 # Politiques de Sécurité — Row Level Security (RLS)
 
-> **État :** les politiques historiques de la migration `20261008000002_rls_policies.sql` accordaient un accès anonyme trop large. La migration `20261011000001_harden_anonymous_access.sql` retire ces accès directs et ne laisse publiques que les catégories actives et les produits disponibles. Les flux QR opérationnels ne sont pas encore réimplémentés via des RPC vérifiant un jeton de table.
+> **État :** les politiques historiques de la migration `20261008000002_rls_policies.sql` accordaient un accès anonyme trop large. La migration `20261011000001_harden_anonymous_access.sql` retire ces accès directs et ne laisse publiques que les catégories actives et les produits disponibles. Les flux QR sont désormais routés via les RPC `SECURITY DEFINER` `get_qr_table_context`, `open_qr_table_session`, `place_qr_order`, `request_qr_bill`, `create_qr_service_request` (migration `20261205000001_secure_qr_rpcs_and_rls.sql`), qui valident le jeton QR et interdisent tout accès direct client. La migration `20261215000001_hardening_consistency_fixes.sql` ajoute : policy SELECT `restaurants` pour le personnel, validation des transitions de statut et des paiements dans les RPC staff, numérotation de commande côté serveur (`order_number_seq`), clé d'idempotence sur `orders`, et resserrement des policies d'écriture (`orders`, `payments`, `service_requests`, `notifications`, `audit_logs`).
 
 ## 1. Principes RLS fondamentaux
 

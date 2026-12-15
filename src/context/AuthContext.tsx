@@ -42,14 +42,22 @@ async function resolveProfileAndRestaurant(userId: string): Promise<{
 
   const { data: restUsers } = await supabase
     .from('restaurant_users')
-    .select('restaurant_id')
+    .select('restaurant_id, role')
     .eq('user_id', profile.id)
     .limit(1);
 
-  const restId = restUsers?.[0]?.restaurant_id;
+  const membership = restUsers?.[0];
+  const restId = membership?.restaurant_id;
   if (!restId) {
     return { profile: profile as Profile, restaurant: null };
   }
+
+  // The role that governs permissions is the restaurant-scoped
+  // restaurant_users.role, not the global profiles.role.
+  const effectiveProfile: Profile = {
+    ...(profile as Profile),
+    role: (membership.role as Profile['role']) || (profile as Profile).role
+  };
 
   dbEngine.setRestaurant(restId);
   await dbEngine.refreshStateFromSupabase();
@@ -66,7 +74,7 @@ async function resolveProfileAndRestaurant(userId: string): Promise<{
     }
   }
 
-  return { profile: profile as Profile, restaurant };
+  return { profile: effectiveProfile, restaurant };
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {

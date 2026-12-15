@@ -46,7 +46,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
     'KPIS' | 'TABLES' | 'SERVERS' | 'MENU' | 'SESSIONS' | 'PAYMENTS' | 'AUDIT' | 'TESTS'
   >('KPIS');
 
-  const restaurantId = currentRestaurant?.id || dbEngine.getAllRestaurants()[0]?.id || '';
+  const restaurantId = currentRestaurant?.id || dbEngine.getRestaurantId() || '';
   const liveRestaurant = useMemo(
     () => dbEngine.getRestaurant(restaurantId) || currentRestaurant,
     [restaurantId, currentRestaurant, lastEventTimestamp]
@@ -70,6 +70,11 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
 
   // Data fetching
   const tables = useMemo(() => dbEngine.getTables(restaurantId), [restaurantId, lastEventTimestamp]);
+  // Includes deactivated tables so managers can reactivate them
+  const allTablesRaw = useMemo(
+    () => dbEngine.getState().tables.filter((t) => t.restaurant_id === restaurantId),
+    [restaurantId, lastEventTimestamp]
+  );
   const categories = useMemo(() => dbEngine.getCategories(restaurantId), [restaurantId, lastEventTimestamp]);
   const products = useMemo(() => dbEngine.getProducts(restaurantId), [restaurantId, lastEventTimestamp]);
   const servers = useMemo(() => dbEngine.getStaffProfiles(restaurantId).filter((p) => p.role === 'SERVER'), [restaurantId, lastEventTimestamp]);
@@ -105,6 +110,26 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
   const [newProdCategory, setNewProdCategory] = useState('');
   const [newProdPrice, setNewProdPrice] = useState('');
   const [newProdDesc, setNewProdDesc] = useState('');
+
+  // Edit Table state
+  const [editingTable, setEditingTable] = useState<TableItem | null>(null);
+  const [editTableNum, setEditTableNum] = useState('');
+  const [editTableZone, setEditTableZone] = useState('');
+  const [editTableActive, setEditTableActive] = useState(true);
+
+  // Edit Category state
+  const [editingCategory, setEditingCategory] = useState<Category | null>(null);
+  const [editCategoryName, setEditCategoryName] = useState('');
+  const [editCategoryOrder, setEditCategoryOrder] = useState('0');
+
+  // Edit Product state
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [editProdName, setEditProdName] = useState('');
+  const [editProdCategory, setEditProdCategory] = useState('');
+  const [editProdPrice, setEditProdPrice] = useState('');
+  const [editProdDesc, setEditProdDesc] = useState('');
+  const [editProdImage, setEditProdImage] = useState('');
+  const [editProdOrder, setEditProdOrder] = useState('0');
 
   // Automated Tests State
   const [testResults, setTestResults] = useState<{
@@ -267,6 +292,111 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
     setNewProdDesc('');
     setNewProdPrice('');
     setIsAddingProduct(false);
+  };
+
+  // ---- Table edit / delete ----
+  const openEditTable = (t: TableItem) => {
+    setEditingTable(t);
+    setEditTableNum(t.table_number);
+    setEditTableZone(t.zone);
+    setEditTableActive(t.is_active);
+  };
+
+  const handleUpdateTable = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingTable || !editTableNum.trim()) return;
+    try {
+      dbEngine.updateTable(editingTable.id, {
+        table_number: editTableNum.trim(),
+        zone: editTableZone.trim() || editingTable.zone,
+        is_active: editTableActive
+      });
+      setEditingTable(null);
+    } catch (err: any) {
+      alert(err?.message);
+    }
+  };
+
+  const handleDeleteTable = (t: TableItem) => {
+    if (!window.confirm(`Supprimer définitivement la table ${t.table_number} ? (Impossible si elle a un historique)`)) return;
+    try {
+      dbEngine.deleteTable(t.id);
+    } catch (err: any) {
+      alert(err?.message);
+    }
+  };
+
+  // ---- Category edit / delete ----
+  const openEditCategory = (c: Category) => {
+    setEditingCategory(c);
+    setEditCategoryName(c.name);
+    setEditCategoryOrder(String(c.display_order ?? 0));
+  };
+
+  const handleUpdateCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCategory || !editCategoryName.trim()) return;
+    try {
+      dbEngine.updateCategory(editingCategory.id, {
+        name: editCategoryName.trim(),
+        display_order: parseInt(editCategoryOrder, 10) || editingCategory.display_order
+      });
+      setEditingCategory(null);
+    } catch (err: any) {
+      alert(err?.message);
+    }
+  };
+
+  const handleDeleteCategory = (c: Category) => {
+    if (!window.confirm(`Supprimer la catégorie "${c.name}" ? (Impossible si elle contient des produits)`)) return;
+    try {
+      dbEngine.deleteCategory(c.id);
+    } catch (err: any) {
+      alert(err?.message);
+    }
+  };
+
+  // ---- Product edit / delete ----
+  const openEditProduct = (p: Product) => {
+    setEditingProduct(p);
+    setEditProdName(p.name);
+    setEditProdCategory(p.category_id);
+    setEditProdPrice(String(p.price));
+    setEditProdDesc(p.description || '');
+    setEditProdImage(p.image_url || '');
+    setEditProdOrder(String(p.display_order ?? 0));
+  };
+
+  const handleUpdateProduct = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProduct || !editProdName.trim() || !editProdCategory || !editProdPrice) return;
+    const price = parseFloat(editProdPrice);
+    if (isNaN(price) || price < 0) {
+      alert('Prix invalide');
+      return;
+    }
+    try {
+      dbEngine.updateProduct(editingProduct.id, {
+        name: editProdName.trim(),
+        category_id: editProdCategory,
+        price,
+        description: editProdDesc.trim(),
+        image_url: editProdImage.trim() || undefined,
+        display_order: parseInt(editProdOrder, 10) || editingProduct.display_order
+      });
+      setEditingProduct(null);
+    } catch (err: any) {
+      alert(err?.message);
+    }
+  };
+
+  const handleDeleteProduct = (p: Product) => {
+    if (!window.confirm(`Supprimer le produit "${p.name}" ? (Impossible s'il est référencé par des commandes)`)) return;
+    try {
+      dbEngine.deleteProduct(p.id);
+    } catch (err: any) {
+      alert(err?.message);
+    }
   };
 
   const handleSaveWifi = (e: React.FormEvent) => {
@@ -641,6 +771,59 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
               </div>
             )}
 
+            {/* Edit Table Form */}
+            {editingTable && (
+              <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-sm mb-4 animate-in fade-in">
+                <form onSubmit={handleUpdateTable} className="flex flex-wrap items-end gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">Numéro de table :</label>
+                    <input
+                      type="text"
+                      value={editTableNum}
+                      onChange={(e) => setEditTableNum(e.target.value)}
+                      className="text-xs p-2.5 rounded-xl border border-slate-200 w-32 focus:outline-hidden focus:border-amber-400"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">Zone :</label>
+                    <select
+                      value={editTableZone}
+                      onChange={(e) => setEditTableZone(e.target.value)}
+                      className="text-xs p-2.5 rounded-xl border border-slate-200 focus:outline-hidden focus:border-amber-400"
+                    >
+                      <option value="Terrasse">Terrasse</option>
+                      <option value="Salle Lounge">Salle Lounge</option>
+                      <option value="Bar VIP">Bar VIP</option>
+                      <option value="Mezzanine">Mezzanine</option>
+                    </select>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-bold text-slate-700 pb-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editTableActive}
+                      onChange={(e) => setEditTableActive(e.target.checked)}
+                      className="w-4 h-4 accent-amber-500"
+                    />
+                    Table active
+                  </label>
+                  <button
+                    type="submit"
+                    className="py-2.5 px-4 bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs rounded-xl transition"
+                  >
+                    Enregistrer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingTable(null)}
+                    className="py-2.5 px-3 text-xs text-slate-500 hover:text-slate-800"
+                  >
+                    Annuler
+                  </button>
+                </form>
+              </div>
+            )}
+
             {/* Tables Table Grid */}
             <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-2xs">
               <table className="w-full text-left border-collapse text-xs">
@@ -655,25 +838,32 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {tables.map((t) => {
+                  {allTablesRaw.map((t) => {
                     const activeSess = dbEngine.getActiveSession(t.id);
                     const assignedServers = servers.filter((s) =>
                       dbEngine.getServerAssignedTableIds(s.id).includes(t.id)
                     );
 
                     return (
-                      <tr key={t.id} className="hover:bg-slate-50/50">
-                        <td className="p-3.5 font-black text-slate-900 text-sm">Table {t.table_number}</td>
+                      <tr key={t.id} className={`hover:bg-slate-50/50 ${!t.is_active ? 'opacity-50' : ''}`}>
+                        <td className="p-3.5 font-black text-slate-900 text-sm">
+                          Table {t.table_number}
+                          {!t.is_active && (
+                            <span className="ml-2 text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 uppercase">Désactivée</span>
+                          )}
+                        </td>
                         <td className="p-3.5 text-slate-600">{t.zone}</td>
                         <td className="p-3.5">
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                            t.status === 'AVAILABLE'
+                            !t.is_active
+                              ? 'bg-slate-200 text-slate-600'
+                              : t.status === 'AVAILABLE'
                               ? 'bg-emerald-100 text-emerald-800'
                               : t.status === 'BILL_REQUESTED'
                               ? 'bg-amber-400 text-slate-950 font-black'
                               : 'bg-blue-100 text-blue-800'
                           }`}>
-                            {t.status}
+                            {!t.is_active ? 'INACTIVE' : t.status}
                           </span>
                         </td>
                         <td className="p-3.5 text-slate-600">
@@ -707,6 +897,18 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                             Régénérer
+                          </button>
+                          <button
+                            onClick={() => openEditTable(t)}
+                            className="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition"
+                          >
+                            Modifier
+                          </button>
+                          <button
+                            onClick={() => handleDeleteTable(t)}
+                            className="py-1.5 px-2.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-semibold transition"
+                          >
+                            Supprimer
                           </button>
                         </td>
                       </tr>
@@ -1092,6 +1294,153 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
               </div>
             )}
 
+            {/* Categories management */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
+              <h4 className="font-bold text-xs uppercase tracking-wider text-slate-500 mb-3">Catégories</h4>
+              <div className="flex flex-wrap gap-2">
+                {categories.map((c) => {
+                  const prodCount = products.filter((p) => p.category_id === c.id).length;
+                  return (
+                    <div
+                      key={c.id}
+                      className="flex items-center gap-2 pl-3 pr-1.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                    >
+                      <span className="font-bold text-slate-800">{c.name}</span>
+                      <span className="text-[10px] text-slate-400">({prodCount})</span>
+                      <button
+                        onClick={() => openEditCategory(c)}
+                        className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-600 font-semibold text-[10px] border border-slate-200 transition"
+                      >
+                        Modifier
+                      </button>
+                      <button
+                        onClick={() => handleDeleteCategory(c)}
+                        className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-semibold text-[10px] border border-red-100 transition"
+                      >
+                        Suppr.
+                      </button>
+                    </div>
+                  );
+                })}
+                {categories.length === 0 && (
+                  <p className="text-xs text-slate-400">Aucune catégorie — créez-en une ci-dessus.</p>
+                )}
+              </div>
+            </div>
+
+            {/* Edit Category Form */}
+            {editingCategory && (
+              <div className="p-4 bg-white rounded-2xl border border-slate-200 shadow-sm animate-in fade-in">
+                <form onSubmit={handleUpdateCategory} className="flex flex-wrap items-end gap-3">
+                  <div className="flex-1 min-w-48">
+                    <label className="text-xs font-bold text-slate-700 block mb-1">Nom de la catégorie :</label>
+                    <input
+                      type="text"
+                      value={editCategoryName}
+                      onChange={(e) => setEditCategoryName(e.target.value)}
+                      className="text-xs p-2.5 rounded-xl border border-slate-200 w-full focus:outline-hidden focus:border-amber-400"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">Ordre d'affichage :</label>
+                    <input
+                      type="number"
+                      value={editCategoryOrder}
+                      onChange={(e) => setEditCategoryOrder(e.target.value)}
+                      className="text-xs p-2.5 rounded-xl border border-slate-200 w-24 focus:outline-hidden focus:border-amber-400"
+                    />
+                  </div>
+                  <button type="submit" className="py-2.5 px-4 bg-amber-400 text-slate-950 font-bold text-xs rounded-xl">
+                    Enregistrer
+                  </button>
+                  <button type="button" onClick={() => setEditingCategory(null)} className="py-2.5 px-3 text-xs text-slate-500">
+                    Annuler
+                  </button>
+                </form>
+              </div>
+            )}
+
+            {/* Edit Product Form */}
+            {editingProduct && (
+              <div className="p-5 bg-white rounded-3xl border border-slate-200 shadow-md animate-in fade-in">
+                <h4 className="font-bold text-sm mb-3">Modifier le produit</h4>
+                <form onSubmit={handleUpdateProduct} className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Nom du produit :</label>
+                    <input
+                      type="text"
+                      value={editProdName}
+                      onChange={(e) => setEditProdName(e.target.value)}
+                      className="text-xs p-2.5 rounded-xl border border-slate-200 w-full"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Catégorie :</label>
+                    <select
+                      value={editProdCategory}
+                      onChange={(e) => setEditProdCategory(e.target.value)}
+                      className="text-xs p-2.5 rounded-xl border border-slate-200 w-full"
+                      required
+                    >
+                      <option value="">Sélectionner une catégorie</option>
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Prix ({currency}) :</label>
+                    <input
+                      type="number"
+                      step="0.001"
+                      value={editProdPrice}
+                      onChange={(e) => setEditProdPrice(e.target.value)}
+                      className="text-xs p-2.5 rounded-xl border border-slate-200 w-full"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold block mb-1">Ordre d'affichage :</label>
+                    <input
+                      type="number"
+                      value={editProdOrder}
+                      onChange={(e) => setEditProdOrder(e.target.value)}
+                      className="text-xs p-2.5 rounded-xl border border-slate-200 w-full"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="text-xs font-semibold block mb-1">Description :</label>
+                    <input
+                      type="text"
+                      value={editProdDesc}
+                      onChange={(e) => setEditProdDesc(e.target.value)}
+                      className="text-xs p-2.5 rounded-xl border border-slate-200 w-full"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="text-xs font-semibold block mb-1">URL image (optionnel) :</label>
+                    <input
+                      type="url"
+                      value={editProdImage}
+                      onChange={(e) => setEditProdImage(e.target.value)}
+                      placeholder="https://..."
+                      className="text-xs p-2.5 rounded-xl border border-slate-200 w-full"
+                    />
+                  </div>
+                  <div className="md:col-span-2 flex gap-2 pt-2">
+                    <button type="submit" className="py-2.5 px-4 bg-amber-400 font-bold text-xs text-slate-950 rounded-xl">
+                      Enregistrer les modifications
+                    </button>
+                    <button type="button" onClick={() => setEditingProduct(null)} className="text-xs text-slate-500">
+                      Annuler
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
             {/* Products Table */}
             <div className="bg-white rounded-3xl border border-slate-200 overflow-hidden shadow-2xs">
               <table className="w-full text-left border-collapse text-xs">
@@ -1101,7 +1450,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                     <th className="p-3.5">Catégorie</th>
                     <th className="p-3.5">Prix</th>
                     <th className="p-3.5">Disponibilité</th>
-                    <th className="p-3.5 text-right">Action Disponibilité</th>
+                    <th className="p-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1126,26 +1475,40 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                           </span>
                         </td>
                         <td className="p-3.5 text-right">
-                          <button
-                            onClick={() => dbEngine.toggleProductAvailability(p.id)}
-                            className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ml-auto ${
-                              p.available
-                                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-                                : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                            }`}
-                          >
-                            {p.available ? (
-                              <>
-                                <ToggleRight className="w-4 h-4 text-emerald-600" />
-                                Mettre en rupture
-                              </>
-                            ) : (
-                              <>
-                                <ToggleLeft className="w-4 h-4" />
-                                Rendre disponible
-                              </>
-                            )}
-                          </button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => openEditProduct(p)}
+                              className="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition"
+                            >
+                              Modifier
+                            </button>
+                            <button
+                              onClick={() => dbEngine.toggleProductAvailability(p.id)}
+                              className={`py-1.5 px-3 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
+                                p.available
+                                  ? 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                              }`}
+                            >
+                              {p.available ? (
+                                <>
+                                  <ToggleRight className="w-4 h-4 text-emerald-600" />
+                                  Rupture
+                                </>
+                              ) : (
+                                <>
+                                  <ToggleLeft className="w-4 h-4" />
+                                  Disponible
+                                </>
+                              )}
+                            </button>
+                            <button
+                              onClick={() => handleDeleteProduct(p)}
+                              className="py-1.5 px-2.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-xs font-semibold transition"
+                            >
+                              Suppr.
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );

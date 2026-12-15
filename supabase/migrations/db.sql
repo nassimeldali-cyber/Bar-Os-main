@@ -3,6 +3,11 @@
 -- This file consolidates the initial schema, all migrations, schema alignments,
 -- and the evolved database state including all columns currently in production.
 -- All CREATE statements are idempotent (IF NOT EXISTS / DO blocks) for safe re-runs.
+--
+-- IMPORTANT: RLS policies, SECURITY DEFINER RPC functions and the latest
+-- hardening fixes are maintained in the numbered migration files
+-- (2026*_*.sql) and intentionally NOT duplicated here. Always deploy via the
+-- ordered migration chain; this file is a schema reference only.
 -- ============================================================================
 
 -- Extensions
@@ -194,10 +199,12 @@ CREATE TABLE IF NOT EXISTS public.orders (
 );
 
 -- 10. Order Items
+-- product_id is nullable with ON DELETE SET NULL (migration 20261205000002)
+-- so order history survives product deletion/replacement.
 CREATE TABLE IF NOT EXISTS public.order_items (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-  product_id UUID NOT NULL REFERENCES products(id),
+  product_id UUID REFERENCES products(id) ON DELETE SET NULL,
   product_name TEXT NOT NULL,
   unit_price NUMERIC(10, 3) NOT NULL,
   quantity INT NOT NULL CHECK (quantity > 0),
@@ -274,6 +281,11 @@ CREATE INDEX IF NOT EXISTS idx_notifications_restaurant ON notifications(restaur
 CREATE INDEX IF NOT EXISTS idx_audit_restaurant ON audit_logs(restaurant_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_service_requests_restaurant ON service_requests(restaurant_id);
 CREATE INDEX IF NOT EXISTS idx_service_requests_table ON service_requests(table_id);
+CREATE INDEX IF NOT EXISTS idx_orders_idempotency_key ON orders(restaurant_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tables_qr_token ON tables(qr_token);
+
+-- Sequence used by place_qr_order RPC for server-generated order numbers
+CREATE SEQUENCE IF NOT EXISTS public.order_number_seq START WITH 1;
 
 -- ============================================================================
 -- Triggers & Functions
@@ -453,6 +465,20 @@ ALTER PUBLICATION supabase_realtime ADD TABLE orders;
 ALTER PUBLICATION supabase_realtime ADD TABLE service_requests;
 ALTER PUBLICATION supabase_realtime ADD TABLE notifications;
 ALTER PUBLICATION supabase_realtime ADD TABLE payments;
+
+-- restaurants/categories/products realtime (migration 20261205000002)
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'restaurants') THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.restaurants;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'categories') THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.categories;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'products') THEN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.products;
+    END IF;
+END $$;
 
 -- ============================================================================
 -- Storage Buckets

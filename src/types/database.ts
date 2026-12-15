@@ -136,6 +136,7 @@ export interface Order {
   pos_transmitted_at?: string | null;
   pos_transmitted_by?: string | null;
   pos_status: 'PENDING' | 'TRANSMITTED' | 'NOT_APPLICABLE';
+  idempotency_key?: string | null;
   created_at: string;
   updated_at: string;
   items?: OrderItem[];

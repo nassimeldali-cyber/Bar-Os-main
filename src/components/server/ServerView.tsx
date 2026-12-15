@@ -45,7 +45,7 @@ export const ServerView: React.FC<ServerViewProps> = ({ onOpenTableClient }) => 
   // Selected table modal
   const [selectedTable, setSelectedTable] = useState<TableItem | null>(null);
 
-  const restaurantId = currentRestaurant?.id || dbEngine.getAllRestaurants()[0]?.id || '';
+  const restaurantId = currentRestaurant?.id || dbEngine.getRestaurantId() || '';
   const currency = currentRestaurant?.currency || 'DT';
 
   // Load server assigned table IDs
@@ -816,15 +816,17 @@ export const ServerView: React.FC<ServerViewProps> = ({ onOpenTableClient }) => 
                     </div>
 
                     <div className="grid grid-cols-2 gap-2">
-                      <button
-                        onClick={() => {
-                          setPayingSession({ session: activeSess, table: selectedTable });
-                          setSelectedTable(null);
-                        }}
-                        className="py-2.5 px-3 bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs rounded-xl transition"
-                      >
-                        Encaisser
-                      </button>
+                      {['ADDITION_REQUESTED', 'PAYMENT_PENDING'].includes(activeSess.status) && (
+                        <button
+                          onClick={() => {
+                            setPayingSession({ session: activeSess, table: selectedTable });
+                            setSelectedTable(null);
+                          }}
+                          className="py-2.5 px-3 bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs rounded-xl transition"
+                        >
+                          Encaisser
+                        </button>
+                      )}
                       <button
                         onClick={() => {
                           if (onOpenTableClient) onOpenTableClient(restaurantId, selectedTable.id, selectedTable.qr_token);
