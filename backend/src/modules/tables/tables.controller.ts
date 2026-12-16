@@ -16,10 +16,17 @@ export class TablesController {
 
   @Get()
   async list(@Param('restaurantId') restaurantId: string, @Query('includeInactive') includeInactive: string, @Req() req: AuthenticatedRequest) {
+    const includeInactiveFlag = includeInactive === 'true';
+    const cacheKey = this.cache.tablesKey(restaurantId, includeInactiveFlag);
+    const cached = await this.cache.get<any[]>(cacheKey);
+    if (cached) return cached;
+
     const sb = this.supabase.userClient(req.headers.authorization);
     let q = sb.from('tables').select('*').eq('restaurant_id', restaurantId).order('table_number');
-    if (includeInactive !== 'true') q = q.eq('is_active', true);
-    return unwrap(await q);
+    if (!includeInactiveFlag) q = q.eq('is_active', true);
+    const data = unwrap(await q);
+    await this.cache.set(cacheKey, data, 120); // 2 minutes cache (tables change more frequently)
+    return data;
   }
 
   @Post()
@@ -32,6 +39,8 @@ export class TablesController {
     const row = { restaurant_id: restaurantId, ...safe };
     const data = unwrap(await sb.from('tables').insert(row).select().single());
     await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.tablesKey(restaurantId, false));
+    await this.cache.del(this.cache.tablesKey(restaurantId, true));
     return data;
   }
 
@@ -46,6 +55,8 @@ export class TablesController {
       'Table not found',
     );
     await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.tablesKey(restaurantId, false));
+    await this.cache.del(this.cache.tablesKey(restaurantId, true));
     return data;
   }
 
@@ -70,6 +81,8 @@ export class TablesController {
       details: { tableId },
     });
     await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.tablesKey(restaurantId, false));
+    await this.cache.del(this.cache.tablesKey(restaurantId, true));
     return data;
   }
 
@@ -79,6 +92,8 @@ export class TablesController {
     const sb = this.supabase.userClient(req.headers.authorization);
     unwrap(await sb.from('tables').delete().eq('id', tableId).eq('restaurant_id', restaurantId).select('id').single(), 'Table not found');
     await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.tablesKey(restaurantId, false));
+    await this.cache.del(this.cache.tablesKey(restaurantId, true));
     return { deleted: true };
   }
 }

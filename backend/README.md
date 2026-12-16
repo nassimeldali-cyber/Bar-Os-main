@@ -24,6 +24,18 @@ src/
   modules/           one module per domain (thin controllers -> services -> Supabase)
 ```
 
+## Caching
+
+The backend uses Upstash Redis to cache frequently accessed data:
+
+- **Dashboard**: 15s TTL (real-time KPIs)
+- **Categories**: 5m TTL (menu structure)
+- **Products**: 5m TTL (menu items)
+- **Tables**: 2m TTL (table status)
+- **Restaurants**: 10m TTL (restaurant details)
+
+See [CACHING_STRATEGY.md](CACHING_STRATEGY.md) for detailed documentation.
+
 Controllers are thin: validate input, enforce auth/roles, call Supabase
 (user-JWT client → RLS applies), return data. Atomic business operations
 (order status, POS transmission, payment confirmation, service-request

@@ -56,9 +56,48 @@ export class CacheService {
     }
   }
 
-  /** Tenant-safe cache key builder. */
+  /** Tenant-safe cache key builders. */
   menuKey(restaurantId: string): string {
     return `baros:api:menu:${restaurantId}`;
+  }
+
+  categoriesKey(restaurantId: string): string {
+    return `baros:api:categories:${restaurantId}`;
+  }
+
+  productsKey(restaurantId: string, availableOnly = false): string {
+    return `baros:api:products:${restaurantId}:${availableOnly ? 'available' : 'all'}`;
+  }
+
+  tablesKey(restaurantId: string, includeInactive = false): string {
+    return `baros:api:tables:${restaurantId}:${includeInactive ? 'all' : 'active'}`;
+  }
+
+  restaurantKey(restaurantId: string): string {
+    return `baros:api:restaurant:${restaurantId}`;
+  }
+
+  userRestaurantsKey(userId: string): string {
+    return `baros:api:user:restaurants:${userId}`;
+  }
+
+  /** Invalidate all cache keys for a restaurant. */
+  async invalidateRestaurant(restaurantId: string): Promise<void> {
+    if (!this.redis) return;
+    try {
+      const keys = [
+        this.menuKey(restaurantId),
+        this.categoriesKey(restaurantId),
+        this.productsKey(restaurantId, false),
+        this.productsKey(restaurantId, true),
+        this.tablesKey(restaurantId, false),
+        this.tablesKey(restaurantId, true),
+        this.restaurantKey(restaurantId),
+      ];
+      await Promise.all(keys.map((key) => this.del(key)));
+    } catch (err) {
+      this.logger.warn(`invalidateRestaurant failed for ${restaurantId}: ${(err as Error).message}`);
+    }
   }
 
   /** Fixed-window rate limit via Upstash. Returns true when allowed. */

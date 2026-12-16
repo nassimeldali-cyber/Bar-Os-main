@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { dbEngine, generateUUID } from '../../lib/dbEngine';
-import { supabase } from '../../lib/supabaseClient';
 import { backend, isBackendConfigured } from '../../lib/api/backendClient';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
@@ -197,39 +196,16 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
           alert('Un mot de passe (min 8 caractères) est requis en mode Live.');
           return;
         }
-        const sessionRes = await supabase?.auth.getSession();
-        const token = sessionRes?.data?.session?.access_token;
-        if (!token) {
-          alert('Session expirée. Veuillez vous reconnecter.');
+        if (!isBackendConfigured) {
+          alert('Le backend NestJS doit être configuré (VITE_API_BASE_URL) pour créer des serveurs en mode Live.');
           return;
         }
-        if (isBackendConfigured) {
-          await backend.staff.create(restaurantId, {
-            username: newServerUsername,
-            fullName: newServerName,
-            email: newServerEmail,
-            password: newServerPassword,
-          });
-        } else {
-          const resp = await fetch('/api/staff', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({
-              restaurantId,
-              username: newServerUsername,
-              fullName: newServerName,
-              email: newServerEmail,
-              password: newServerPassword,
-            }),
-          });
-          const data = await resp.json();
-          if (!resp.ok) {
-            throw new Error(data?.error || 'Erreur lors de la création du serveur');
-          }
-        }
+        await backend.staff.create(restaurantId, {
+          username: newServerUsername,
+          fullName: newServerName,
+          email: newServerEmail,
+          password: newServerPassword,
+        });
         await dbEngine.refreshStateFromSupabase();
       }
       setNewServerUsername('');
@@ -248,28 +224,11 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
         dbEngine.updateTable(tableId, { qr_token: generateUUID() });
         return;
       }
-      const sessionRes = await supabase?.auth.getSession();
-      const token = sessionRes?.data?.session?.access_token;
-      if (!token) {
-        alert('Session expirée. Veuillez vous reconnecter.');
+      if (!isBackendConfigured) {
+        alert('Le backend NestJS doit être configuré (VITE_API_BASE_URL) pour la rotation QR en mode Live.');
         return;
       }
-      if (isBackendConfigured) {
-        await backend.tables.rotateQr(restaurantId, tableId);
-      } else {
-        const resp = await fetch('/api/qr-rotate', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ tableId }),
-        });
-        const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data?.error || 'Erreur lors de la rotation du QR');
-        }
-      }
+      await backend.tables.rotateQr(restaurantId, tableId);
       await dbEngine.refreshStateFromSupabase();
     } catch (err: any) {
       alert(err?.message || 'Erreur lors de la rotation du QR');

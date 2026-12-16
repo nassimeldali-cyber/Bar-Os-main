@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, lazy, Suspense } from 'react';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContextBackend';
 import { RealtimeProvider, useRealtime } from './context/RealtimeContext';
 import { Navbar } from './components/common/Navbar';
 import { ClientView } from './components/client/ClientView';

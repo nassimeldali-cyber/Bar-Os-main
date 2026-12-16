@@ -14,10 +14,17 @@ export class ProductsController {
 
   @Get()
   async list(@Param('restaurantId') restaurantId: string, @Query('available') available: string, @Req() req: AuthenticatedRequest) {
+    const availableOnly = available === 'true';
+    const cacheKey = this.cache.productsKey(restaurantId, availableOnly);
+    const cached = await this.cache.get<any[]>(cacheKey);
+    if (cached) return cached;
+
     const sb = this.supabase.userClient(req.headers.authorization);
     let q = sb.from('products').select('*').eq('restaurant_id', restaurantId).order('display_order');
-    if (available === 'true') q = q.eq('available', true);
-    return unwrap(await q);
+    if (availableOnly) q = q.eq('available', true);
+    const data = unwrap(await q);
+    await this.cache.set(cacheKey, data, 300); // 5 minutes cache
+    return data;
   }
 
   @Post()
@@ -28,6 +35,8 @@ export class ProductsController {
     void id; void restaurant_id; void created_at; void updated_at;
     const data = unwrap(await sb.from('products').insert({ restaurant_id: restaurantId, ...safe }).select().single());
     await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.productsKey(restaurantId, false));
+    await this.cache.del(this.cache.productsKey(restaurantId, true));
     return data;
   }
 
@@ -42,6 +51,8 @@ export class ProductsController {
       'Product not found',
     );
     await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.productsKey(restaurantId, false));
+    await this.cache.del(this.cache.productsKey(restaurantId, true));
     return data;
   }
 
@@ -54,6 +65,8 @@ export class ProductsController {
       'Product not found',
     );
     await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.productsKey(restaurantId, false));
+    await this.cache.del(this.cache.productsKey(restaurantId, true));
     return data;
   }
 
@@ -63,6 +76,8 @@ export class ProductsController {
     const sb = this.supabase.userClient(req.headers.authorization);
     unwrap(await sb.from('products').delete().eq('id', productId).eq('restaurant_id', restaurantId).select('id').single(), 'Product not found');
     await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.productsKey(restaurantId, false));
+    await this.cache.del(this.cache.productsKey(restaurantId, true));
     return { deleted: true };
   }
 }

@@ -14,8 +14,14 @@ export class CategoriesController {
 
   @Get()
   async list(@Param('restaurantId') restaurantId: string, @Req() req: AuthenticatedRequest) {
+    const cacheKey = this.cache.categoriesKey(restaurantId);
+    const cached = await this.cache.get<any[]>(cacheKey);
+    if (cached) return cached;
+
     const sb = this.supabase.userClient(req.headers.authorization);
-    return unwrap(await sb.from('categories').select('*').eq('restaurant_id', restaurantId).order('display_order'));
+    const data = unwrap(await sb.from('categories').select('*').eq('restaurant_id', restaurantId).order('display_order'));
+    await this.cache.set(cacheKey, data, 300); // 5 minutes cache
+    return data;
   }
 
   @Post()
@@ -26,6 +32,7 @@ export class CategoriesController {
     void id; void restaurant_id;
     const data = unwrap(await sb.from('categories').insert({ restaurant_id: restaurantId, ...safe }).select().single());
     await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.categoriesKey(restaurantId));
     return data;
   }
 
@@ -40,6 +47,7 @@ export class CategoriesController {
       'Category not found',
     );
     await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.categoriesKey(restaurantId));
     return data;
   }
 
@@ -49,6 +57,7 @@ export class CategoriesController {
     const sb = this.supabase.userClient(req.headers.authorization);
     unwrap(await sb.from('categories').delete().eq('id', categoryId).eq('restaurant_id', restaurantId).select('id').single(), 'Category not found');
     await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.categoriesKey(restaurantId));
     return { deleted: true };
   }
 }

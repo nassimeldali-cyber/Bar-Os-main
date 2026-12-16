@@ -15,19 +15,31 @@ export class RestaurantsController {
   /** Restaurants the caller belongs to. */
   @Get('mine')
   async mine(@Req() req: AuthenticatedRequest) {
+    const userId = (req.user as AuthUser).id;
+    const cacheKey = this.cache.userRestaurantsKey(userId);
+    const cached = await this.cache.get<any[]>(cacheKey);
+    if (cached) return cached;
+
     const sb = this.supabase.userClient(req.headers.authorization);
     const { data, error } = await sb
       .from('restaurant_users')
       .select('role, restaurants(*)')
-      .eq('user_id', (req.user as AuthUser).id);
+      .eq('user_id', userId);
     if (error) throw error;
-    return (data ?? []).map((m: any) => ({ ...m.restaurants, role: m.role }));
+    const result = (data ?? []).map((m: any) => ({ ...m.restaurants, role: m.role }));
+    await this.cache.set(cacheKey, result, 600); // 10 minutes cache
+    return result;
   }
 
   @Get(':id')
   async get(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
+    const cacheKey = this.cache.restaurantKey(id);
+    const cached = await this.cache.get<any>(cacheKey);
+    if (cached) return cached;
+
     const sb = this.supabase.userClient(req.headers.authorization);
     const data = unwrap(await sb.from('restaurants').select('*').eq('id', id).maybeSingle(), 'Restaurant not found');
+    await this.cache.set(cacheKey, data, 600); // 10 minutes cache
     return data;
   }
 
@@ -42,7 +54,11 @@ export class RestaurantsController {
       await sb.from('restaurants').update({ ...safe, updated_at: new Date().toISOString() }).eq('id', restaurantId).select().single(),
       'Restaurant not found',
     );
+    // Invalidate all restaurant-related caches
     await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.restaurantKey(restaurantId));
+    // Invalidate user restaurants cache for all users (simplified - could be more granular)
+    // In production, you might want to track which users belong to this restaurant
     return data;
   }
 }
