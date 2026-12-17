@@ -5,6 +5,7 @@ import { CacheService } from '../../cache/cache.service';
 import { Roles } from '../../common/guards/auth.guard';
 import { unwrap } from '../../common/supabase.helpers';
 import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
+import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
 
 @ApiTags('products')
 @ApiBearerAuth()
@@ -29,11 +30,16 @@ export class ProductsController {
 
   @Post()
   @Roles('MANAGER')
-  async create(@Param('restaurantId') restaurantId: string, @Body() body: any, @Req() req: AuthenticatedRequest) {
+  async create(@Param('restaurantId') restaurantId: string, @Body() body: CreateProductDto, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
-    const { id, restaurant_id, created_at, updated_at, ...safe } = body ?? {};
-    void id; void restaurant_id; void created_at; void updated_at;
-    const data = unwrap(await sb.from('products').insert({ restaurant_id: restaurantId, ...safe }).select().single());
+    const { name, description, price, category_id, image_url, display_order, available } = body;
+    const data = unwrap(
+      await sb
+        .from('products')
+        .insert({ restaurant_id: restaurantId, name, description, price, category_id, image_url, display_order, available: available ?? true })
+        .select()
+        .single(),
+    );
     await this.cache.del(this.cache.menuKey(restaurantId));
     await this.cache.del(this.cache.productsKey(restaurantId, false));
     await this.cache.del(this.cache.productsKey(restaurantId, true));
@@ -42,12 +48,17 @@ export class ProductsController {
 
   @Patch(':productId')
   @Roles('MANAGER')
-  async update(@Param('restaurantId') restaurantId: string, @Param('productId') productId: string, @Body() body: any, @Req() req: AuthenticatedRequest) {
+  async update(@Param('restaurantId') restaurantId: string, @Param('productId') productId: string, @Body() body: UpdateProductDto, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
-    const { id, restaurant_id, created_at, ...safe } = body ?? {};
-    void id; void restaurant_id; void created_at;
+    const { name, description, price, category_id, image_url, display_order, available } = body;
     const data = unwrap(
-      await sb.from('products').update({ ...safe, updated_at: new Date().toISOString() }).eq('id', productId).eq('restaurant_id', restaurantId).select().single(),
+      await sb
+        .from('products')
+        .update({ name, description, price, category_id, image_url, display_order, available, updated_at: new Date().toISOString() })
+        .eq('id', productId)
+        .eq('restaurant_id', restaurantId)
+        .select()
+        .single(),
       'Product not found',
     );
     await this.cache.del(this.cache.menuKey(restaurantId));

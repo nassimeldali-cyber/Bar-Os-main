@@ -1,5 +1,6 @@
-import { Controller, Get, Req } from '@nestjs/common';
+import { Controller, Get, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { SupabaseService } from '../../database/supabase.service';
 import { CurrentUser } from '../../common/guards/auth.guard';
 import type { AuthUser } from '../../common/guards/auth.guard';
@@ -13,6 +14,7 @@ export class AuthController {
 
   /** Current user profile + restaurant memberships (role per restaurant). */
   @Get('me')
+  @Throttle({ default: { limit: 60, ttl: 60 } }) // 60 requests per minute
   async me(@CurrentUser() user: AuthUser, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     const [{ data: profile }, { data: memberships }] = await Promise.all([

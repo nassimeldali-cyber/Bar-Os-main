@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiTags, ApiConsumes } from '@nestjs/swagger';
+import { UseInterceptors, UploadedFile } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { SupabaseService } from '../../database/supabase.service';
 import { CacheService } from '../../cache/cache.service';
 import { CurrentUser, Roles } from '../../common/guards/auth.guard';
 import type { AuthUser } from '../../common/guards/auth.guard';
 import { unwrap } from '../../common/supabase.helpers';
 import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
+import { CreateTableDto, UpdateTableDto } from './dto/table.dto';
 
 @ApiTags('tables')
 @ApiBearerAuth()
@@ -31,12 +34,10 @@ export class TablesController {
 
   @Post()
   @Roles('MANAGER')
-  async create(@Param('restaurantId') restaurantId: string, @Body() body: any, @Req() req: AuthenticatedRequest) {
+  async create(@Param('restaurantId') restaurantId: string, @Body() body: CreateTableDto, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
-    // Whitelist: never trust client-supplied id/qr_token/restaurant_id/status.
-    const allowed = ['table_number', 'zone', 'capacity', 'is_active'];
-    const safe = Object.fromEntries(Object.entries(body ?? {}).filter(([k]) => allowed.includes(k)));
-    const row = { restaurant_id: restaurantId, ...safe };
+    const { table_number, zone, capacity, is_active } = body;
+    const row = { restaurant_id: restaurantId, table_number, zone, capacity, is_active: is_active ?? true };
     const data = unwrap(await sb.from('tables').insert(row).select().single());
     await this.cache.del(this.cache.menuKey(restaurantId));
     await this.cache.del(this.cache.tablesKey(restaurantId, false));
@@ -46,12 +47,11 @@ export class TablesController {
 
   @Patch(':tableId')
   @Roles('MANAGER')
-  async update(@Param('restaurantId') restaurantId: string, @Param('tableId') tableId: string, @Body() body: any, @Req() req: AuthenticatedRequest) {
+  async update(@Param('restaurantId') restaurantId: string, @Param('tableId') tableId: string, @Body() body: UpdateTableDto, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
-    const { id, restaurant_id, qr_token, ...safe } = body ?? {};
-    void id; void restaurant_id; void qr_token; // qr_token rotation goes through dedicated flow
+    const { table_number, zone, capacity, is_active } = body;
     const data = unwrap(
-      await sb.from('tables').update({ ...safe, updated_at: new Date().toISOString() }).eq('id', tableId).eq('restaurant_id', restaurantId).select().single(),
+      await sb.from('tables').update({ table_number, zone, capacity, is_active, updated_at: new Date().toISOString() }).eq('id', tableId).eq('restaurant_id', restaurantId).select().single(),
       'Table not found',
     );
     await this.cache.del(this.cache.menuKey(restaurantId));

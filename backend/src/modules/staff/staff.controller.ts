@@ -1,10 +1,12 @@
 import { BadRequestException, Body, Controller, Param, Patch, Post, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { SupabaseService } from '../../database/supabase.service';
 import { CurrentUser, Roles } from '../../common/guards/auth.guard';
 import type { AuthUser } from '../../common/guards/auth.guard';
 import { unwrap } from '../../common/supabase.helpers';
 import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
+import { CreateStaffDto, UpdateStaffStatusDto } from './dto/create-staff.dto';
 
 /**
  * Staff management — the ONLY module allowed to use the service-role client,
@@ -19,19 +21,21 @@ export class StaffController {
 
   @Post()
   @Roles('MANAGER')
-  async create(@Param('restaurantId') restaurantId: string, @Body() body: any, @Req() req: AuthenticatedRequest, @CurrentUser() caller: AuthUser) {
-    const { username, fullName, email, password } = body ?? {};
-    if (!username || !fullName || !email || !password || String(password).length < 8) {
-      throw new BadRequestException('username, fullName, email and password (min 8) are required.');
-    }
+  async create(
+    @Param('restaurantId') restaurantId: string,
+    @Body() body: CreateStaffDto,
+    @Req() req: AuthenticatedRequest,
+    @CurrentUser() caller: AuthUser
+  ) {
+    const { username, fullName, email, password } = body;
 
     // 1. Create the Supabase Auth user (service role — no user JWT can do this).
     const admin = this.supabase.adminClient();
     const { data: created, error: createErr } = await admin.auth.admin.createUser({
-      email: String(email).toLowerCase(),
-      password: String(password),
+      email: email.toLowerCase(),
+      password,
       email_confirm: true,
-      user_metadata: { full_name: fullName, username: String(username).toUpperCase(), role: 'SERVER' },
+      user_metadata: { full_name: fullName, username: username.toUpperCase(), role: 'SERVER' },
     });
     if (createErr || !created?.user) {
       throw new BadRequestException(createErr?.message ?? 'Failed to create auth user.');
@@ -43,9 +47,9 @@ export class StaffController {
     const profile = unwrap(
       await sb.from('profiles').upsert({
         id: userId,
-        email: String(email).toLowerCase(),
+        email: email.toLowerCase(),
         full_name: fullName,
-        username: String(username).toUpperCase(),
+        username: username.toUpperCase(),
         role: 'SERVER',
         is_active: true,
       }).select().single(),
@@ -69,7 +73,12 @@ export class StaffController {
   /** Activate/deactivate a staff profile (manager only). */
   @Patch(':userId/status')
   @Roles('MANAGER')
-  async setStatus(@Param('restaurantId') restaurantId: string, @Param('userId') userId: string, @Body() body: { is_active: boolean }, @Req() req: AuthenticatedRequest) {
+  async setStatus(
+    @Param('restaurantId') restaurantId: string,
+    @Param('userId') userId: string,
+    @Body() body: UpdateStaffStatusDto,
+    @Req() req: AuthenticatedRequest
+  ) {
     const sb = this.supabase.userClient(req.headers.authorization);
     // Verify target belongs to this restaurant before touching the profile.
     const membership = unwrap(
@@ -78,7 +87,7 @@ export class StaffController {
     );
     void membership;
     return unwrap(
-      await sb.from('profiles').update({ is_active: Boolean(body?.is_active) }).eq('id', userId).select().single(),
+      await sb.from('profiles').update({ is_active: Boolean(body.is_active) }).eq('id', userId).select().single(),
     );
   }
 }

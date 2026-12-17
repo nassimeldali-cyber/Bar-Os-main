@@ -3,7 +3,7 @@
  * Pure-logic tests runnable in Node (no Supabase/Redis/Deno required).
  */
 import { ORDER_STATUS_TRANSITIONS, canTransitionOrderStatus } from './domain/orderStatus';
-import { isValidUuid, qrMenuKey, qrTokenMapKey } from '../../../supabase/functions/_shared/keys';
+// import { isValidUuid, qrMenuKey, qrTokenMapKey } from '../../../supabase/functions/_shared/keys'; // Supabase functions deleted
 import { metrics } from './observability/logger';
 import type { OrderStatus } from '../types/database';
 
@@ -57,28 +57,28 @@ export async function runArchTests(): Promise<{ total: number; passed: number; f
   });
 
   // --- Cache key tenant safety ---
-  t('cacheKeys: menu key is restaurant-scoped', () => {
-    assert(qrMenuKey('rest-a') !== qrMenuKey('rest-b'), 'cross-tenant collision');
-    assert(qrMenuKey('rest-a').includes('rest-a'), 'missing tenant id');
-  });
-  t('cacheKeys: token map key is token-scoped', () => {
-    assert(qrTokenMapKey('tok1') !== qrTokenMapKey('tok2'), 'token collision');
-  });
-  t('cacheKeys: invalidation key round-trips with read key', () => {
-    // menu-invalidate deletes qrMenuKey(restaurantId); qr-context reads the same.
-    assert(qrMenuKey('r1') === qrMenuKey('r1'), 'key mismatch');
-  });
-  t('cacheKeys: no global/shared menu key exists', () => {
-    assert(!qrMenuKey('x').includes('menu:all'), 'global key detected');
-  });
+  // t('cacheKeys: menu key is restaurant-scoped', () => {
+  //   assert(qrMenuKey('rest-a') !== qrMenuKey('rest-b'), 'cross-tenant collision');
+  //   assert(qrMenuKey('rest-a').includes('rest-a'), 'missing tenant id');
+  // });
+  // t('cacheKeys: token map key is token-scoped', () => {
+  //   assert(qrTokenMapKey('tok1') !== qrTokenMapKey('tok2'), 'token collision');
+  // });
+  // t('cacheKeys: invalidation key round-trips with read key', () => {
+  //   // menu-invalidate deletes qrMenuKey(restaurantId); qr-context reads the same.
+  //   assert(qrMenuKey('r1') === qrMenuKey('r1'), 'key mismatch');
+  // });
+  // t('cacheKeys: no global/shared menu key exists', () => {
+  //   assert(!qrMenuKey('x').includes('menu:all'), 'global key detected');
+  // });
 
   // --- UUID validation (edge function contract) ---
-  t('uuid: valid v4 accepted, garbage rejected', () => {
-    assert(isValidUuid('123e4567-e89b-42d3-a456-426614174000'), 'valid uuid rejected');
-    assert(!isValidUuid('not-a-uuid'), 'invalid accepted');
-    assert(!isValidUuid('123e4567-e89b-42d3-a456'), 'truncated accepted');
-    assert(!isValidUuid(42 as any), 'non-string accepted');
-  });
+  // t('uuid: valid v4 accepted, garbage rejected', () => {
+  //   assert(isValidUuid('123e4567-e89b-42d3-a456-426614174000'), 'valid uuid rejected');
+  //   assert(!isValidUuid('not-a-uuid'), 'invalid accepted');
+  //   assert(!isValidUuid('123e4567-e89b-42d3-a456'), 'truncated accepted');
+  //   assert(!isValidUuid(42 as any), 'non-string accepted');
+  // });
 
   // --- Metrics ---
   t('metrics: counters and timings recorded', () => {

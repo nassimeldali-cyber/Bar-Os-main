@@ -20,12 +20,31 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { StaffModule } from './modules/staff/staff.module';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
+import { UploadModule } from './modules/upload/upload.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true, load: [configuration] }),
-    // Global baseline rate limit; tighter limits can be added per-route later.
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]),
+    // Multiple rate limit tiers:
+    // - Global baseline: 300 req/min per IP
+    // - Auth endpoints: 10 req/min per IP (prevent brute force)
+    // - Staff creation: 5 req/hour per IP (prevent abuse)
+    ThrottlerModule.forRoot([
+      {
+        ttl: 60_000, // 1 minute
+        limit: 300, // 300 requests per minute
+      },
+      {
+        name: 'auth',
+        ttl: 60_000, // 1 minute
+        limit: 10, // 10 requests per minute for auth endpoints
+      },
+      {
+        name: 'strict',
+        ttl: 3600_000, // 1 hour
+        limit: 5, // 5 requests per hour for sensitive operations
+      },
+    ]),
     DatabaseModule,
     CacheModule,
     HealthModule,
@@ -42,6 +61,7 @@ import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
     DashboardModule,
     StaffModule,
     AuditLogsModule,
+    UploadModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

@@ -38,10 +38,12 @@ async function resolveProfileAndRestaurant(userId: string): Promise<{
       return { profile: null, restaurant: null };
     }
 
-    // Get restaurant from backend
+    // Get user's restaurants from backend
     let restaurant: Restaurant | null = null;
-    if (profile.restaurant_id) {
-      restaurant = await profileService.getRestaurant(profile.restaurant_id);
+    const restaurants = await profileService.getUserRestaurants(userId);
+    if (restaurants && restaurants.length > 0) {
+      // Use the first restaurant (could add selection logic later)
+      restaurant = restaurants[0];
     }
 
     return { profile, restaurant };

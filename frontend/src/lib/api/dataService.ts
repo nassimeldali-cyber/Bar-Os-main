@@ -17,9 +17,9 @@ import type {
   Payment,
   TableSession,
   ServiceRequest,
-  Notification,
+  AppNotification,
   AuditLog,
-} from '../types/database';
+} from '../../types/database';
 
 // Error when backend is not configured
 class BackendNotConfiguredError extends Error {
@@ -91,16 +91,14 @@ export const profileService = {
     // Use auth/me endpoint which returns profile and memberships
     const data = await backend.auth.me();
     // The response is { user, profile, memberships }
-    // We need to find the active restaurant and set the effective role
     if (!data.profile) return null;
 
     const profile = data.profile as Profile;
     const memberships = data.memberships || [];
 
-    // If there are memberships, use the first one's restaurant and role
+    // If there are memberships, use the first one's role
     if (memberships.length > 0) {
       const firstMembership = memberships[0];
-      profile.restaurant_id = firstMembership.restaurant_id;
       profile.role = firstMembership.role as Profile['role'];
     }
 
@@ -110,6 +108,24 @@ export const profileService = {
   getRestaurant: async (restaurantId: string): Promise<Restaurant | null> => {
     ensureBackendConfigured();
     return await backend.restaurants.get(restaurantId) as Restaurant;
+  },
+
+  getUserRestaurants: async (userId: string): Promise<Restaurant[]> => {
+    ensureBackendConfigured();
+    // Use auth/me endpoint which returns memberships
+    const data = await backend.auth.me();
+    const memberships = data.memberships || [];
+
+    // Fetch each restaurant
+    const restaurants: Restaurant[] = [];
+    for (const membership of memberships) {
+      const restaurant = await backend.restaurants.get(membership.restaurant_id) as Restaurant;
+      if (restaurant) {
+        restaurants.push(restaurant);
+      }
+    }
+
+    return restaurants;
   },
 
   updateRestaurant: async (restaurantId: string, updates: Partial<Restaurant>): Promise<Restaurant> => {
@@ -285,14 +301,14 @@ export const serviceRequestService = {
 // ============================================================================
 
 export const notificationService = {
-  listNotifications: async (restaurantId: string, unreadOnly = false): Promise<Notification[]> => {
+  listNotifications: async (restaurantId: string, unreadOnly = false): Promise<AppNotification[]> => {
     ensureBackendConfigured();
-    return await backend.notifications.list(restaurantId, unreadOnly) as Notification[];
+    return await backend.notifications.list(restaurantId, unreadOnly) as AppNotification[];
   },
 
-  markAsRead: async (notificationId: string): Promise<Notification> => {
+  markAsRead: async (notificationId: string): Promise<AppNotification> => {
     ensureBackendConfigured();
-    return await backend.notifications.markRead(notificationId) as Notification;
+    return await backend.notifications.markRead(notificationId) as AppNotification;
   },
 
   markAllAsRead: async (restaurantId: string): Promise<void> => {

@@ -89,6 +89,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
   const [isAddingTable, setIsAddingTable] = useState(false);
   const [newTableNum, setNewTableNum] = useState('');
   const [newTableZone, setNewTableZone] = useState('Terrasse');
+  const [newTableCapacity, setNewTableCapacity] = useState('4');
 
   // New Server Form
   const [isAddingServer, setIsAddingServer] = useState(false);
@@ -109,11 +110,14 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
   const [newProdCategory, setNewProdCategory] = useState('');
   const [newProdPrice, setNewProdPrice] = useState('');
   const [newProdDesc, setNewProdDesc] = useState('');
+  const [newProdImage, setNewProdImage] = useState('');
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
 
   // Edit Table state
   const [editingTable, setEditingTable] = useState<TableItem | null>(null);
   const [editTableNum, setEditTableNum] = useState('');
   const [editTableZone, setEditTableZone] = useState('');
+  const [editTableCapacity, setEditTableCapacity] = useState('4');
   const [editTableActive, setEditTableActive] = useState(true);
 
   // Edit Category state
@@ -173,12 +177,27 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
   }, [sessions]);
 
   // Handlers
-  const handleCreateTable = (e: React.FormEvent) => {
+  const handleCreateTable = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTableNum.trim()) return;
     try {
-      dbEngine.createTable(restaurantId, newTableNum.trim(), newTableZone);
+      if (isDemoMode) {
+        dbEngine.createTable(restaurantId, newTableNum.trim(), newTableZone);
+      } else {
+        if (!isBackendConfigured) {
+          alert('Le backend NestJS doit être configuré (VITE_API_BASE_URL) pour créer des tables en mode Live.');
+          return;
+        }
+        await backend.tables.create(restaurantId, {
+          table_number: newTableNum.trim(),
+          zone: newTableZone,
+          capacity: parseInt(newTableCapacity, 10) || 4,
+          is_active: true,
+        });
+        await dbEngine.refreshStateFromSupabase();
+      }
       setNewTableNum('');
+      setNewTableCapacity('4');
       setIsAddingTable(false);
     } catch (err: any) {
       alert(err?.message);
@@ -257,13 +276,59 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
       name: newProdName,
       description: newProdDesc,
       price: parseFloat(newProdPrice),
+      image_url: newProdImage || undefined,
       available: true,
       display_order: products.length + 1
     });
     setNewProdName('');
     setNewProdDesc('');
     setNewProdPrice('');
+    setNewProdImage('');
     setIsAddingProduct(false);
+  };
+
+  const handleImageUpload = async (file: File, setImageUrl: (url: string) => void) => {
+    if (!isBackendConfigured) {
+      alert('Image upload requires backend to be configured (VITE_API_BASE_URL)');
+      return;
+    }
+    if (!file) return;
+
+    const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!validTypes.includes(file.type)) {
+      alert('Only JPEG, PNG, and WebP images are allowed (max 5MB)');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      alert('Image size must be less than 5MB');
+      return;
+    }
+
+    setIsUploadingImage(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+
+      const response = await fetch(`${import.meta.env.VITE_API_BASE_URL}/upload/image`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('supabase.token')}`,
+        },
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || 'Upload failed');
+      }
+
+      const data = await response.json();
+      setImageUrl(data.url);
+    } catch (err: any) {
+      alert(err?.message || 'Failed to upload image');
+    } finally {
+      setIsUploadingImage(false);
+    }
   };
 
   // ---- Table edit / delete ----
@@ -271,18 +336,33 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
     setEditingTable(t);
     setEditTableNum(t.table_number);
     setEditTableZone(t.zone);
+    setEditTableCapacity(String((t as any).capacity || 4));
     setEditTableActive(t.is_active);
   };
 
-  const handleUpdateTable = (e: React.FormEvent) => {
+  const handleUpdateTable = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTable || !editTableNum.trim()) return;
     try {
-      dbEngine.updateTable(editingTable.id, {
-        table_number: editTableNum.trim(),
-        zone: editTableZone.trim() || editingTable.zone,
-        is_active: editTableActive
-      });
+      if (isDemoMode) {
+        dbEngine.updateTable(editingTable.id, {
+          table_number: editTableNum.trim(),
+          zone: editTableZone.trim() || editingTable.zone,
+          is_active: editTableActive
+        });
+      } else {
+        if (!isBackendConfigured) {
+          alert('Le backend NestJS doit être configuré (VITE_API_BASE_URL) pour modifier des tables en mode Live.');
+          return;
+        }
+        await backend.tables.update(restaurantId, editingTable.id, {
+          table_number: editTableNum.trim(),
+          zone: editTableZone.trim() || editingTable.zone,
+          capacity: parseInt(editTableCapacity, 10) || 4,
+          is_active: editTableActive,
+        });
+        await dbEngine.refreshStateFromSupabase();
+      }
       setEditingTable(null);
     } catch (err: any) {
       alert(err?.message);
@@ -726,6 +806,19 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                       <option value="Mezzanine">Mezzanine</option>
                     </select>
                   </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">Capacité :</label>
+                    <input
+                      type="number"
+                      value={newTableCapacity}
+                      onChange={(e) => setNewTableCapacity(e.target.value)}
+                      placeholder="Ex: 4"
+                      className="text-xs p-2.5 rounded-xl border border-slate-200 w-24 focus:outline-hidden focus:border-amber-400"
+                      min="1"
+                      max="20"
+                      required
+                    />
+                  </div>
                   <button
                     type="submit"
                     className="py-2.5 px-4 bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs rounded-xl transition"
@@ -769,6 +862,18 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                       <option value="Bar VIP">Bar VIP</option>
                       <option value="Mezzanine">Mezzanine</option>
                     </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">Capacité :</label>
+                    <input
+                      type="number"
+                      value={editTableCapacity}
+                      onChange={(e) => setEditTableCapacity(e.target.value)}
+                      className="text-xs p-2.5 rounded-xl border border-slate-200 w-24 focus:outline-hidden focus:border-amber-400"
+                      min="1"
+                      max="20"
+                      required
+                    />
                   </div>
                   <label className="flex items-center gap-2 text-xs font-bold text-slate-700 pb-2 cursor-pointer">
                     <input
@@ -1254,6 +1359,36 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                       className="text-xs p-2.5 rounded-xl border border-slate-200 w-full"
                     />
                   </div>
+                  <div className="md:col-span-2">
+                    <label className="text-xs font-semibold block mb-1">Image du produit :</label>
+                    <div className="flex gap-2 items-start">
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/jpg,image/png,image/webp"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) handleImageUpload(file, setNewProdImage);
+                        }}
+                        disabled={isUploadingImage}
+                        className="text-xs p-2.5 rounded-xl border border-slate-200 w-full"
+                      />
+                      {isUploadingImage && (
+                        <span className="text-xs text-amber-600 font-semibold py-2.5">Uploading...</span>
+                      )}
+                    </div>
+                    {newProdImage && (
+                      <div className="mt-2">
+                        <img src={newProdImage} alt="Preview" className="h-20 w-20 object-cover rounded-lg border border-slate-200" />
+                        <button
+                          type="button"
+                          onClick={() => setNewProdImage('')}
+                          className="text-xs text-red-600 mt-1 hover:underline"
+                        >
+                          Remove image
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <div className="md:col-span-2 flex gap-2 pt-2">
                     <button type="submit" className="py-2.5 px-4 bg-amber-400 font-bold text-xs text-slate-950 rounded-xl">
                       Enregistrer le produit
@@ -1392,14 +1527,34 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                     />
                   </div>
                   <div className="md:col-span-2">
-                    <label className="text-xs font-semibold block mb-1">URL image (optionnel) :</label>
-                    <input
-                      type="url"
-                      value={editProdImage}
-                      onChange={(e) => setEditProdImage(e.target.value)}
-                      placeholder="https://..."
-                      className="text-xs p-2.5 rounded-xl border border-slate-200 w-full"
-                    />
+                    <label className="text-xs font-semibold block mb-1">Image du produit :</label>
+                    <div className="flex gap-2 items-start">
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/jpg,image/png,image/webp"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) handleImageUpload(file, setEditProdImage);
+                        }}
+                        disabled={isUploadingImage}
+                        className="text-xs p-2.5 rounded-xl border border-slate-200 w-full"
+                      />
+                      {isUploadingImage && (
+                        <span className="text-xs text-amber-600 font-semibold py-2.5">Uploading...</span>
+                      )}
+                    </div>
+                    {editProdImage && (
+                      <div className="mt-2">
+                        <img src={editProdImage} alt="Preview" className="h-20 w-20 object-cover rounded-lg border border-slate-200" />
+                        <button
+                          type="button"
+                          onClick={() => setEditProdImage('')}
+                          className="text-xs text-red-600 mt-1 hover:underline"
+                        >
+                          Remove image
+                        </button>
+                      </div>
+                    )}
                   </div>
                   <div className="md:col-span-2 flex gap-2 pt-2">
                     <button type="submit" className="py-2.5 px-4 bg-amber-400 font-bold text-xs text-slate-950 rounded-xl">
@@ -1418,6 +1573,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
+                    <th className="p-3.5">Image</th>
                     <th className="p-3.5">Produit</th>
                     <th className="p-3.5">Catégorie</th>
                     <th className="p-3.5">Prix</th>
@@ -1431,6 +1587,15 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
 
                     return (
                       <tr key={p.id} className="hover:bg-slate-50/50">
+                        <td className="p-3.5">
+                          {p.image_url ? (
+                            <img src={p.image_url} alt={p.name} className="h-12 w-12 object-cover rounded-lg border border-slate-200" />
+                          ) : (
+                            <div className="h-12 w-12 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 text-[10px]">
+                              No img
+                            </div>
+                          )}
+                        </td>
                         <td className="p-3.5">
                           <span className="font-bold text-slate-900 block">{p.name}</span>
                           <span className="text-[11px] text-slate-500 line-clamp-1">{p.description}</span>
