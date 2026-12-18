@@ -1,5 +1,13 @@
 import { Module } from '@nestjs/common';
 import { ProductsController } from './products.controller';
+import { ProductsService } from './products.service';
+import { DatabaseModule } from '../../database/database.module';
+import { CacheModule } from '../../cache/cache.module';
 
-@Module({ controllers: [ProductsController] })
+@Module({
+  imports: [DatabaseModule, CacheModule],
+  controllers: [ProductsController],
+  providers: [ProductsService],
+  exports: [ProductsService],
+})
 export class ProductsModule {}

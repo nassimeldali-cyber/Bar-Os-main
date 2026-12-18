@@ -2,15 +2,18 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Redis } from '@upstash/redis';
 import { Ratelimit } from '@upstash/ratelimit';
+import { ICacheProvider } from './cache-provider.interface';
 
 /**
  * Upstash Redis cache — OPTIONAL infrastructure.
  * If UPSTASH_REDIS_REST_URL/TOKEN are absent or Redis fails, every method
  * degrades gracefully (miss / no-op) so the API keeps working on Supabase.
  * Redis is never authoritative for orders, payments or sessions.
+ * 
+ * Implements ICacheProvider for Dependency Inversion Principle.
  */
 @Injectable()
-export class CacheService {
+export class CacheService implements ICacheProvider {
   private readonly logger = new Logger(CacheService.name);
   private redis: Redis | null = null;
   private readonly limiters = new Map<string, Ratelimit>();
@@ -27,6 +30,10 @@ export class CacheService {
     }
   }
 
+  isAvailable(): boolean {
+    return this.enabled && this.redis !== null;
+  }
+
   async get<T>(key: string): Promise<T | null> {
     if (!this.redis) return null;
     try {
@@ -37,7 +44,7 @@ export class CacheService {
     }
   }
 
-  async set<T>(key: string, value: T, ttlSeconds: number): Promise<void> {
+  async set(key: string, value: unknown, ttlSeconds: number): Promise<void> {
     if (!this.redis) return;
     try {
       await this.redis.set(key, value, { ex: ttlSeconds });
