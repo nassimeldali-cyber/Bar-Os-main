@@ -6,8 +6,9 @@ import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
 
 /**
  * ProductsService - Business logic for product management
- * Single Responsibility: Handle product CRUD operations and caching
- * Dependency Inversion: Depends on ICacheProvider abstraction
+ *
+ * Single Responsibility: Handle product CRUD operations and caching.
+ * Dependency Inversion: Depends on ICacheProvider abstraction.
  */
 @Injectable()
 export class ProductsService {
@@ -20,7 +21,7 @@ export class ProductsService {
    * Get all products for a restaurant
    */
   async list(restaurantId: string, availableOnly: boolean, token: string) {
-    const cacheKey = this.buildProductsKey(restaurantId, availableOnly);
+    const cacheKey = this.cache.productsKey(restaurantId, availableOnly);
     const cached = await this.cache.get<any[]>(cacheKey);
     if (cached) return cached;
 
@@ -93,7 +94,10 @@ export class ProductsService {
    */
   async delete(restaurantId: string, productId: string, token: string) {
     const sb = this.supabase.userClient(token);
-    unwrap(await sb.from('products').delete().eq('id', productId).eq('restaurant_id', restaurantId).select('id').single(), 'Product not found');
+    unwrap(
+      await sb.from('products').delete().eq('id', productId).eq('restaurant_id', restaurantId).select('id').single(),
+      'Product not found',
+    );
     await this.invalidateCache(restaurantId);
     return { deleted: true };
   }
@@ -102,17 +106,8 @@ export class ProductsService {
    * Invalidate all product-related cache keys
    */
   private async invalidateCache(restaurantId: string) {
-    await this.cache.del(this.buildMenuKey(restaurantId));
-    await this.cache.del(this.buildProductsKey(restaurantId, false));
-    await this.cache.del(this.buildProductsKey(restaurantId, true));
-  }
-
-  // Cache key builders
-  private buildMenuKey(restaurantId: string): string {
-    return `baros:api:menu:${restaurantId}`;
-  }
-
-  private buildProductsKey(restaurantId: string, availableOnly: boolean): string {
-    return `baros:api:products:${restaurantId}:${availableOnly ? 'available' : 'all'}`;
+    await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.productsKey(restaurantId, false));
+    await this.cache.del(this.cache.productsKey(restaurantId, true));
   }
 }

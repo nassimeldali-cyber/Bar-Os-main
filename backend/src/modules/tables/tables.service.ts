@@ -20,7 +20,7 @@ export class TablesService {
    * Get all tables for a restaurant
    */
   async list(restaurantId: string, includeInactive: boolean, token: string) {
-    const cacheKey = this.buildTablesKey(restaurantId, includeInactive);
+    const cacheKey = this.cache.tablesKey(restaurantId, includeInactive);
     const cached = await this.cache.get<any[]>(cacheKey);
     if (cached) return cached;
 
@@ -67,7 +67,7 @@ export class TablesService {
   /**
    * Rotate QR token for a table
    */
-  async rotateQr(restaurantId: string, tableId: string, token: string) {
+  async rotateQr(restaurantId: string, tableId: string, token: string, actorId?: string, actorName?: string) {
     const sb = this.supabase.userClient(token);
     const data = unwrap(
       await sb
@@ -80,7 +80,33 @@ export class TablesService {
       'Table not found',
     );
     await this.invalidateCache(restaurantId);
+    await this.logAudit(restaurantId, 'ROTATE_QR_TOKEN', 'TABLE', tableId, { tableId }, actorId, actorName);
     return data;
+  }
+
+  /**
+   * Append an audit log entry for a table operation.
+   */
+  private async logAudit(
+    restaurantId: string,
+    action: string,
+    entityType: string,
+    entityId: string,
+    details: Record<string, unknown>,
+    userId?: string,
+    userName?: string,
+  ) {
+    const sb = this.supabase.userClient();
+    await sb.from('audit_logs').insert({
+      restaurant_id: restaurantId,
+      user_id: userId || null,
+      user_name: userName ?? 'Manager',
+      action,
+      entity_type: entityType,
+      entity_id: entityId,
+      details,
+      created_at: new Date().toISOString(),
+    });
   }
 
   /**
@@ -97,17 +123,8 @@ export class TablesService {
    * Invalidate all table-related cache keys
    */
   private async invalidateCache(restaurantId: string) {
-    await this.cache.del(this.buildMenuKey(restaurantId));
-    await this.cache.del(this.buildTablesKey(restaurantId, false));
-    await this.cache.del(this.buildTablesKey(restaurantId, true));
-  }
-
-  // Cache key builders (moved from CacheService to avoid dependency on concrete implementation)
-  private buildMenuKey(restaurantId: string): string {
-    return `baros:api:menu:${restaurantId}`;
-  }
-
-  private buildTablesKey(restaurantId: string, includeInactive: boolean): string {
-    return `baros:api:tables:${restaurantId}:${includeInactive ? 'all' : 'active'}`;
+    await this.cache.del(this.cache.menuKey(restaurantId));
+    await this.cache.del(this.cache.tablesKey(restaurantId, false));
+    await this.cache.del(this.cache.tablesKey(restaurantId, true));
   }
 }

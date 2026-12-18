@@ -1,18 +1,20 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../database/supabase.service';
-import { CacheService } from '../../cache/cache.service';
+import { ICacheProvider } from '../../cache/cache-provider.interface';
 import { unwrap } from '../../common/supabase.helpers';
 import { CreateCategoryDto, UpdateCategoryDto } from './dto/category.dto';
 
 /**
  * CategoriesService - Business logic for category management
- * Single Responsibility: Handle category CRUD operations and caching
+ *
+ * Single Responsibility: Handle category CRUD operations and caching.
+ * Dependency Inversion: Depends on ICacheProvider abstraction, not concrete CacheService.
  */
 @Injectable()
 export class CategoriesService {
   constructor(
     private readonly supabase: SupabaseService,
-    private readonly cache: CacheService,
+    private readonly cache: ICacheProvider,
   ) {}
 
   /**
@@ -36,7 +38,11 @@ export class CategoriesService {
     const sb = this.supabase.userClient(token);
     const { name, icon, section, display_order, is_active } = dto;
     const data = unwrap(
-      await sb.from('categories').insert({ restaurant_id: restaurantId, name, icon, section, display_order, is_active: is_active ?? true }).select().single(),
+      await sb
+        .from('categories')
+        .insert({ restaurant_id: restaurantId, name, icon, section, display_order, is_active: is_active ?? true })
+        .select()
+        .single(),
     );
     await this.invalidateCache(restaurantId);
     return data;
@@ -49,7 +55,13 @@ export class CategoriesService {
     const sb = this.supabase.userClient(token);
     const { name, icon, section, display_order, is_active } = dto;
     const data = unwrap(
-      await sb.from('categories').update({ name, icon, section, display_order, is_active }).eq('id', categoryId).eq('restaurant_id', restaurantId).select().single(),
+      await sb
+        .from('categories')
+        .update({ name, icon, section, display_order, is_active })
+        .eq('id', categoryId)
+        .eq('restaurant_id', restaurantId)
+        .select()
+        .single(),
       'Category not found',
     );
     await this.invalidateCache(restaurantId);
@@ -61,7 +73,10 @@ export class CategoriesService {
    */
   async delete(restaurantId: string, categoryId: string, token: string) {
     const sb = this.supabase.userClient(token);
-    unwrap(await sb.from('categories').delete().eq('id', categoryId).eq('restaurant_id', restaurantId).select('id').single(), 'Category not found');
+    unwrap(
+      await sb.from('categories').delete().eq('id', categoryId).eq('restaurant_id', restaurantId).select('id').single(),
+      'Category not found',
+    );
     await this.invalidateCache(restaurantId);
     return { deleted: true };
   }

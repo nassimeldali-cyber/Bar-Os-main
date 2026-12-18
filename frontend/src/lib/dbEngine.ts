@@ -630,7 +630,7 @@ class DatabaseEngine {
     this.saveDemoLocalState();
   }
 
-  private logAudit(
+  public logAudit(
     restaurantId: string,
     action: string,
     entityType: string,
@@ -655,6 +655,19 @@ class DatabaseEngine {
     if (persistRemote && restaurantId) {
       this.runRemote('audit_logs.insert', () => supabase!.from('audit_logs').insert(entry));
     }
+  }
+
+  /** Public entry point for repositories to append an audit log entry. */
+  public appendAuditLog(
+    restaurantId: string,
+    action: string,
+    entityType: string,
+    entityId?: string,
+    details?: Record<string, unknown>,
+    userId?: string,
+    userName?: string,
+  ) {
+    this.logAudit(restaurantId, action, entityType, entityId, details, userId, userName, true);
   }
 
   // --------------------------------------------------------------------------

@@ -88,6 +88,10 @@ export class CacheService implements ICacheProvider {
     return `baros:api:user:restaurants:${userId}`;
   }
 
+  ordersKey(restaurantId: string): string {
+    return `baros:api:orders:${restaurantId}`;
+  }
+
   /** Invalidate all cache keys for a restaurant. */
   async invalidateRestaurant(restaurantId: string): Promise<void> {
     if (!this.redis) return;

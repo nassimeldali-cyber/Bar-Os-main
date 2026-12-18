@@ -9,8 +9,9 @@
  *                        consolidated in the runRemote/hydrate paths)
  *
  * Interfaces are segregated per entity so consumers depend only on what they
- * need. Methods mirror the capabilities the UI actually uses; expanding them
- * is additive (Open/Closed).
+ * need. Methods mirror the capabilities the UI actually use; expanding them
+ * is additive (Open/Closed). Method names are entity-scoped so one concrete
+ * class can implement every contract without signature collisions.
  */
 import {
   Restaurant, Profile, RestaurantUser, TableItem, TableSession,
@@ -40,7 +41,7 @@ export interface RestaurantUserRepository {
 export interface TableRepository {
   getById(id: string): TableItem | undefined;
   getByToken(qrToken: string): TableItem | undefined;
-  getByRestaurant(restaurantId: string): TableItem[];
+  getTables(restaurantId: string): TableItem[];
   create(restaurantId: string, data: Partial<TableItem>): TableItem;
   update(id: string, updates: Partial<TableItem>): Promise<void>;
   delete(id: string): Promise<void>;
@@ -48,7 +49,7 @@ export interface TableRepository {
 
 export interface TableSessionRepository {
   getActiveByTable(tableId: string): TableSession | undefined;
-  getByRestaurant(restaurantId: string): TableSession[];
+  getSessions(restaurantId: string): TableSession[];
   /** Opens a session or returns the existing active one (idempotent). */
   openOrGet(tableId: string, restaurantId: string): TableSession;
   requestBill(sessionId: string): TableSession;
@@ -60,15 +61,15 @@ export interface StaffAssignmentRepository {
 }
 
 export interface CategoryRepository {
-  getByRestaurant(restaurantId: string): Category[];
+  getCategories(restaurantId: string): Category[];
   create(restaurantId: string, name: string, icon?: string): Category;
   update(id: string, updates: Partial<Category>): Promise<void>;
   delete(id: string): Promise<void>;
 }
 
 export interface ProductRepository {
-  getByRestaurant(restaurantId: string): Product[];
-  getAvailableByRestaurant(restaurantId: string): Product[];
+  getProducts(restaurantId: string): Product[];
+  getAvailableProducts(restaurantId: string): Product[];
   create(restaurantId: string, data: Omit<Product, 'id' | 'created_at' | 'updated_at' | 'restaurant_id'>): Product;
   update(id: string, updates: Partial<Product>): Promise<void>;
   setAvailability(id: string, available: boolean): Promise<void>;
@@ -76,11 +77,14 @@ export interface ProductRepository {
 }
 
 export interface OrderRepository {
-  getBySession(sessionId: string): Order[];
+  getOrdersBySession(sessionId: string): Order[];
+  getById(orderId: string): Order | undefined;
+  getOrdersByRestaurant(restaurantId: string): Order[];
   getItems(orderId: string): OrderItem[];
   /** Creates an order; remote impl delegates to place_qr_order RPC (idempotent). */
   create(restaurantId: string, sessionId: string, tableId: string, items: OrderItemInput[], notes?: string): Promise<Order>;
   updateStatus(orderId: string, status: OrderStatus): Promise<void>;
+  cancel(orderId: string): Promise<void>;
   transmitToPos(orderId: string): Promise<void>;
 }
 
@@ -91,8 +95,8 @@ export interface OrderItemInput {
 }
 
 export interface PaymentRepository {
-  getBySession(sessionId: string): Payment[];
-  getByRestaurant(restaurantId: string): Payment[];
+  getPaymentsBySession(sessionId: string): Payment[];
+  getPaymentsByRestaurant(restaurantId: string): Payment[];
   /** Confirms payment + closes session atomically via staff_confirm_payment RPC. */
   confirm(sessionId: string, method: PaymentMethod, notes?: string): Promise<Payment>;
 }
@@ -104,17 +108,17 @@ export interface ServiceRequestRepository {
 }
 
 export interface NotificationRepository {
-  getByRestaurant(restaurantId: string, targetUserId?: string): AppNotification[];
+  getNotifications(restaurantId: string, targetUserId?: string): AppNotification[];
   markRead(id: string): Promise<void>;
   markAllRead(restaurantId: string): Promise<void>;
 }
 
 export interface AuditLogRepository {
-  getByRestaurant(restaurantId: string, limit?: number): AuditLog[];
+  getAuditLogs(restaurantId: string, limit?: number): AuditLog[];
   append(entry: Omit<AuditLog, 'id' | 'created_at'>): Promise<void>;
 }
 
-/** Aggregate used by the composition root (src/lib/container.ts). */
+/** Aggregate used by the composition root (src/lib/repositories/localRepository.ts). */
 export interface BarloungeRepositories {
   restaurants: RestaurantRepository;
   users: UserRepository;

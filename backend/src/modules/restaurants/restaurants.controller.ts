@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { SupabaseService } from '../../database/supabase.service';
-import { CacheService } from '../../cache/cache.service';
+import { ICacheProvider } from '../../cache/cache-provider.interface';
 import { CurrentUser, AuthUser, Roles } from '../../common/guards/auth.guard';
 import { unwrap } from '../../common/supabase.helpers';
 import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
@@ -10,12 +10,15 @@ import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
 @ApiBearerAuth()
 @Controller('restaurants')
 export class RestaurantsController {
-  constructor(private readonly supabase: SupabaseService, private readonly cache: CacheService) {}
+  constructor(
+    private readonly supabase: SupabaseService,
+    private readonly cache: ICacheProvider,
+  ) {}
 
   /** Restaurants the caller belongs to. */
   @Get('mine')
   async mine(@Req() req: AuthenticatedRequest) {
-    const userId = (req.user as AuthUser).id;
+    const userId = req.user.id;
     const cacheKey = this.cache.userRestaurantsKey(userId);
     const cached = await this.cache.get<any[]>(cacheKey);
     if (cached) return cached;
@@ -26,7 +29,10 @@ export class RestaurantsController {
       .select('role, restaurants(*)')
       .eq('user_id', userId);
     if (error) throw error;
-    const result = (data ?? []).map((m: any) => ({ ...m.restaurants, role: m.role }));
+    const result = (data ?? []).map((m: any) => ({
+      ...m.restaurants,
+      role: m.role,
+    }));
     await this.cache.set(cacheKey, result, 600); // 10 minutes cache
     return result;
   }
@@ -38,7 +44,10 @@ export class RestaurantsController {
     if (cached) return cached;
 
     const sb = this.supabase.userClient(req.headers.authorization);
-    const data = unwrap(await sb.from('restaurants').select('*').eq('id', id).maybeSingle(), 'Restaurant not found');
+    const data = unwrap(
+      await sb.from('restaurants').select('*').eq('id', id).maybeSingle(),
+      'Restaurant not found',
+    );
     await this.cache.set(cacheKey, data, 600); // 10 minutes cache
     return data;
   }
@@ -46,12 +55,33 @@ export class RestaurantsController {
   /** Manager-only restaurant settings update (wifi, contact info...). */
   @Patch(':restaurantId')
   @Roles('MANAGER')
-  async update(@Param('restaurantId') restaurantId: string, @Body() body: Record<string, unknown>, @Req() req: AuthenticatedRequest) {
+  async update(
+    @Param('restaurantId') restaurantId: string,
+    @Body() body: Record<string, unknown>,
+    @Req() req: AuthenticatedRequest,
+  ) {
     const sb = this.supabase.userClient(req.headers.authorization);
-    const allowed = ['name', 'address', 'phone', 'wifi_ssid', 'wifi_password', 'logo_url', 'tagline', 'tax_rate', 'currency'];
-    const safe = Object.fromEntries(Object.entries(body).filter(([k]) => allowed.includes(k)));
+    const allowed = [
+      'name',
+      'address',
+      'phone',
+      'wifi_ssid',
+      'wifi_password',
+      'logo_url',
+      'tagline',
+      'tax_rate',
+      'currency',
+    ];
+    const safe = Object.fromEntries(
+      Object.entries(body).filter(([k]) => allowed.includes(k)),
+    );
     const data = unwrap(
-      await sb.from('restaurants').update({ ...safe, updated_at: new Date().toISOString() }).eq('id', restaurantId).select().single(),
+      await sb
+        .from('restaurants')
+        .update({ ...safe, updated_at: new Date().toISOString() })
+        .eq('id', restaurantId)
+        .select()
+        .single(),
       'Restaurant not found',
     );
     // Invalidate all restaurant-related caches
