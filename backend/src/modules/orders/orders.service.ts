@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../database/supabase.service';
-import { ICacheProvider } from '../../cache/cache-provider.interface';
+import type { ICacheProvider } from '../../cache/cache-provider.interface';
+import { ICACHE_PROVIDER } from '../../cache/cache-provider.interface';
 import { unwrap, unwrapRpc } from '../../common/supabase.helpers';
 import { UpdateOrderStatusDto } from './dto/order.dto';
 
@@ -15,7 +16,7 @@ import { UpdateOrderStatusDto } from './dto/order.dto';
 export class OrdersService {
   constructor(
     private readonly supabase: SupabaseService,
-    private readonly cache: ICacheProvider,
+    @Inject(ICACHE_PROVIDER) private readonly cache: ICacheProvider,
   ) {}
 
   /** List orders for a restaurant, optionally filtered by session or status. */
@@ -42,7 +43,7 @@ export class OrdersService {
       'Order not found',
     );
     const items = unwrap<any[]>(await sb.from('order_items').select('*').eq('order_id', orderId));
-    return { ...order, items };
+    return { ...(order ?? {}), items };
   }
 
   /** Transition order status via the server-side RPC (validates transitions). */

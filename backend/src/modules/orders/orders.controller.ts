@@ -12,6 +12,7 @@ export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
   @Get('restaurants/:restaurantId/orders')
+  @Roles('MANAGER', 'SERVER')
   async list(
     @Param('restaurantId') restaurantId: string,
     @Query('session_id') sessionId: string,
@@ -22,6 +23,7 @@ export class OrdersController {
   }
 
   @Get('orders/:orderId')
+  @Roles('MANAGER', 'SERVER')
   async get(@Param('orderId') orderId: string, @Req() req: AuthenticatedRequest) {
     return this.ordersService.get(orderId, req.headers.authorization);
   }

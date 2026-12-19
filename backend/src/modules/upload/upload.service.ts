@@ -1,10 +1,12 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { extname } from 'path';
+import { randomUUID } from 'crypto';
 import { SupabaseService } from '../../database/supabase.service';
 
-const ALLOWED_MIMES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
-const ALLOWED_EXTS = ['.jpg', '.jpeg', '.png', '.webp'];
+const ALLOWED_MIMES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
+const ALLOWED_EXTS = ['.jpg', '.jpeg', '.png', '.webp', '.gif'];
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
+const BUCKET = 'menu-images';
 
 interface UploadedFile {
   buffer: Buffer;
@@ -37,28 +39,44 @@ export class UploadService {
     }
   }
 
-  /** Upload a file to Supabase Storage and return its public URL. */
-  async uploadImage(file: UploadedFile) {
+  /**
+   * Upload a file to Supabase Storage and return its public URL.
+   *
+   * Uses the CALLER's user-scoped client so Supabase Storage authorization
+   * (object policies + bucket visibility) is enforced server-side. The service
+   * role key is NOT used here. The `menu-images` bucket must exist with an
+   * INSERT policy for `authenticated` and public SELECT — provisioned via SQL,
+   * not at runtime (creating buckets requires the service role / dashboard).
+   */
+  async uploadImage(file: UploadedFile, token?: string) {
     this.validateFile(file);
 
-    const sb = this.supabase.adminClient();
-    const fileName = `${Date.now()}-${Math.random().toString(36).substring(7)}${extname(file.originalname)}`;
-    const filePath = `menu-images/${fileName}`;
+    const sb = this.supabase.userClient(token);
 
-    const { error } = await sb.storage.from('menu-images').upload(filePath, file.buffer, {
+    const safeExt = ALLOWED_EXTS.find((e) => e === extname(file.originalname).toLowerCase()) ?? '.png';
+    const fileName = `${Date.now()}-${randomUUID().replace(/-/g, '')}${safeExt}`;
+
+    const { error } = await sb.storage.from(BUCKET).upload(fileName, file.buffer, {
       contentType: file.mimetype,
       upsert: false,
+      cacheControl: '3600',
     });
 
     if (error) {
+      // Surface a clear hint if the bucket/policy is missing.
+      if (/bucket not found|not found/i.test(error.message)) {
+        throw new BadRequestException(
+          `Storage bucket "${BUCKET}" is missing or not writable. Provision it and add an authenticated INSERT policy.`,
+        );
+      }
       throw new BadRequestException(`Upload failed: ${error.message}`);
     }
 
-    const { data: { publicUrl } } = sb.storage.from('menu-images').getPublicUrl(filePath);
+    const { data: { publicUrl } } = sb.storage.from(BUCKET).getPublicUrl(fileName);
 
     return {
       url: publicUrl,
-      path: filePath,
+      path: fileName,
       size: file.size,
       mimetype: file.mimetype,
     };

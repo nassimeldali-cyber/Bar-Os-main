@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../database/supabase.service';
-import { ICacheProvider } from '../../cache/cache-provider.interface';
+import type { ICacheProvider } from '../../cache/cache-provider.interface';
+import { ICACHE_PROVIDER } from '../../cache/cache-provider.interface';
 import { unwrap } from '../../common/supabase.helpers';
 import { CreateCategoryDto, UpdateCategoryDto } from './dto/category.dto';
 
@@ -14,7 +15,7 @@ import { CreateCategoryDto, UpdateCategoryDto } from './dto/category.dto';
 export class CategoriesService {
   constructor(
     private readonly supabase: SupabaseService,
-    private readonly cache: ICacheProvider,
+    @Inject(ICACHE_PROVIDER) private readonly cache: ICacheProvider,
   ) {}
 
   /**

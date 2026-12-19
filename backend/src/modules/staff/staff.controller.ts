@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Param, Patch, Post, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, NotFoundException, Param, Patch, Post, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { SupabaseService } from '../../database/supabase.service';
@@ -80,12 +80,16 @@ export class StaffController {
     @Req() req: AuthenticatedRequest
   ) {
     const sb = this.supabase.userClient(req.headers.authorization);
-    // Verify target belongs to this restaurant before touching the profile.
-    const membership = unwrap(
-      await sb.from('restaurant_users').select('user_id').eq('restaurant_id', restaurantId).eq('user_id', userId).maybeSingle(),
-      'Staff member not found in this restaurant',
-    );
-    void membership;
+    // Defense-in-depth: verify the target is a member of THIS restaurant before
+    // touching their profile (RLS on profiles may be permissive; don't rely on it).
+    const membership = await sb
+      .from('restaurant_users')
+      .select('user_id')
+      .eq('restaurant_id', restaurantId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (membership.error) throw new BadRequestException(membership.error.message);
+    if (!membership.data) throw new NotFoundException('Staff member not found in this restaurant');
     return unwrap(
       await sb.from('profiles').update({ is_active: Boolean(body.is_active) }).eq('id', userId).select().single(),
     );

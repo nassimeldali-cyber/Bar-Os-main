@@ -1,7 +1,8 @@
-import { Body, Controller, Get, Param, Patch, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Req, Inject } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { SupabaseService } from '../../database/supabase.service';
-import { ICacheProvider } from '../../cache/cache-provider.interface';
+import type { ICacheProvider } from '../../cache/cache-provider.interface';
+import { ICACHE_PROVIDER } from '../../cache/cache-provider.interface';
 import { CurrentUser, AuthUser, Roles } from '../../common/guards/auth.guard';
 import { unwrap } from '../../common/supabase.helpers';
 import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
@@ -12,7 +13,7 @@ import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
 export class RestaurantsController {
   constructor(
     private readonly supabase: SupabaseService,
-    private readonly cache: ICacheProvider,
+    @Inject(ICACHE_PROVIDER) private readonly cache: ICacheProvider,
   ) {}
 
   /** Restaurants the caller belongs to. */
@@ -23,7 +24,7 @@ export class RestaurantsController {
     const cached = await this.cache.get<any[]>(cacheKey);
     if (cached) return cached;
 
-    const sb = this.supabase.userClient(req.headers.authorization);
+    const sb = this.supabase.userClient(req.headers.authorization!);
     const { data, error } = await sb
       .from('restaurant_users')
       .select('role, restaurants(*)')
@@ -43,7 +44,7 @@ export class RestaurantsController {
     const cached = await this.cache.get<any>(cacheKey);
     if (cached) return cached;
 
-    const sb = this.supabase.userClient(req.headers.authorization);
+    const sb = this.supabase.userClient(req.headers.authorization!);
     const data = unwrap(
       await sb.from('restaurants').select('*').eq('id', id).maybeSingle(),
       'Restaurant not found',
@@ -60,7 +61,7 @@ export class RestaurantsController {
     @Body() body: Record<string, unknown>,
     @Req() req: AuthenticatedRequest,
   ) {
-    const sb = this.supabase.userClient(req.headers.authorization);
+    const sb = this.supabase.userClient(req.headers.authorization!);
     const allowed = [
       'name',
       'address',

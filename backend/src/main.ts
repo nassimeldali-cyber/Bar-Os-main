@@ -47,7 +47,7 @@ async function bootstrap() {
   // CORS with strict configuration
   const allowedOrigins = isProduction
     ? [frontendUrl]
-    : [frontendUrl, 'http://localhost:3000', 'http://localhost:5173'];
+    : [frontendUrl, 'http://localhost:3000', 'http://localhost:3002', 'http://localhost:5173'];
 
   app.enableCors({
     origin: (origin, callback) => {

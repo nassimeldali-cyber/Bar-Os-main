@@ -1,8 +1,9 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Inject, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../database/supabase.service';
-import { ICacheProvider } from '../../cache/cache-provider.interface';
+import type { ICacheProvider } from '../../cache/cache-provider.interface';
+import { ICACHE_PROVIDER } from '../../cache/cache-provider.interface';
 import { unwrap } from '../../common/supabase.helpers';
-import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
+import type { CreateProductDto, UpdateProductDto } from './dto/product.dto';
 
 /**
  * ProductsService - Business logic for product management
@@ -14,7 +15,7 @@ import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
 export class ProductsService {
   constructor(
     private readonly supabase: SupabaseService,
-    private readonly cache: ICacheProvider,
+    @Inject(ICACHE_PROVIDER) private readonly cache: ICacheProvider,
   ) {}
 
   /**

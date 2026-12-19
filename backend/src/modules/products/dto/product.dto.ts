@@ -1,5 +1,10 @@
 import { IsString, IsNumber, IsBoolean, IsOptional, Min, Max } from 'class-validator';
 
+export class SetAvailabilityDto {
+  @IsBoolean()
+  available: boolean;
+}
+
 export class CreateProductDto {
   @IsString()
   name: string;

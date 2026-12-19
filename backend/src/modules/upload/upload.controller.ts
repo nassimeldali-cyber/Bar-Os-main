@@ -27,6 +27,6 @@ export class UploadController {
   )
   @ApiConsumes('multipart/form-data')
   async uploadImage(@UploadedFile() file: UploadedFile, @Req() req: AuthenticatedRequest) {
-    return this.uploadService.uploadImage(file);
+    return this.uploadService.uploadImage(file, req.headers.authorization);
   }
 }

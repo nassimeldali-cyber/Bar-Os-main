@@ -1,6 +1,7 @@
-import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, Inject, BadRequestException, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../../database/supabase.service';
-import { ICacheProvider } from '../../cache/cache-provider.interface';
+import type { ICacheProvider } from '../../cache/cache-provider.interface';
+import { ICACHE_PROVIDER } from '../../cache/cache-provider.interface';
 import { unwrap } from '../../common/supabase.helpers';
 import { CreateTableDto, UpdateTableDto } from './dto/table.dto';
 
@@ -13,7 +14,7 @@ import { CreateTableDto, UpdateTableDto } from './dto/table.dto';
 export class TablesService {
   constructor(
     private readonly supabase: SupabaseService,
-    private readonly cache: ICacheProvider,
+    @Inject(ICACHE_PROVIDER) private readonly cache: ICacheProvider,
   ) {}
 
   /**

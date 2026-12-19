@@ -38,3 +38,6 @@ export interface ICacheProvider {
   /** Invalidate all cache keys for a restaurant. */
   invalidateRestaurant(restaurantId: string): Promise<void>;
 }
+
+/** Injection token for ICacheProvider (NestJS cannot inject interfaces directly). */
+export const ICACHE_PROVIDER = 'ICACHE_PROVIDER';
