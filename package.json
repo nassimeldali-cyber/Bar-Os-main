@@ -1,0 +1,10 @@
+{
+  "name": "bar-os-monorepo",
+  "private": true,
+  "version": "0.0.0",
+  "description": "BarLounge restaurant ordering & service management (NestJS backend + two React frontends)",
+  "scripts": {},
+  "engines": {
+    "node": "22.x"
+  }
+}

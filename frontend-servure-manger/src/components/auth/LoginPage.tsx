@@ -8,8 +8,8 @@ interface LoginPageProps {
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onSwitchToSignup }) => {
   const { login, isLoading, isDemoMode } = useAuth();
-  const [email, setEmail] = useState(isDemoMode ? 'manager@zoobar.tn' : '');
-  const [password, setPassword] = useState(isDemoMode ? 'Manager123!' : '');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
 
@@ -106,14 +106,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSwitchToSignup }) => {
           {isDemoMode && (
             <div className="mt-8 pt-6 border-t border-slate-800">
               <p className="text-[10px] text-slate-600 text-center mb-2">Comptes de démonstration (Mode local)</p>
-              <div className="space-y-1.5 text-center">
-                <div className="text-[10px] text-slate-600">
-                  <span className="font-medium">Manager:</span> manager@zoobar.tn / Manager123!
-                </div>
-                <div className="text-[10px] text-slate-600">
-                  <span className="font-medium">Serveur:</span> karim@zoobar.tn / Server123!
-                </div>
-              </div>
             </div>
           )}
         </div>

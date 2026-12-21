@@ -101,30 +101,38 @@ npm run test        # Vitest
 
 ## Database setup
 
-1. Run `supabase_fix.sql` in your Supabase SQL editor to create missing enum types and enable RLS.
-2. Create the **`menu-images`** Storage bucket (public read, 5MB max, JPEG/PNG/WebP/GIF) and add a storage policy so the **user-scoped backend** can upload:
-   ```sql
-   insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-   values ('menu-images','menu-images', true, 5242880,
-           array['image/jpeg','image/jpg','image/png','image/webp','image/gif'])
-   on conflict (id) do nothing;
+The full, ordered schema + security migration chain lives in `supabase/migrations/`
+(`db.sql` = base schema, then `20261008…` → `20261221…`). Apply them in order with
+the Supabase CLI (`supabase db push`) or the SQL editor. Key points:
 
-   -- authenticated managers may upload; authenticated users may read (public bucket)
-   create policy "menu_images_insert" on storage.objects
-     for insert to authenticated with check (bucket_id = 'menu-images');
-   create policy "menu_images_read" on storage.objects
-     for select to authenticated using (bucket_id = 'menu-images');
-   ```
-   The backend now uploads with the **caller's** JWT (user-scoped client) so these
-   policies are enforced; the service-role key is only used for `auth.admin.createUser`.
-3. Create the SECURITY DEFINER RPC functions your code calls:
+1. Run `supabase_fix.sql` in your Supabase SQL editor to create missing enum types and enable RLS.
+2. The `menu-images` Storage bucket and its policies are created by
+   `20261221000001_menu_images_bucket.sql` (public read, `authenticated` insert/delete).
+   The backend uploads with the **caller's** JWT (user-scoped client), so these
+   policies are the enforcement point; the service-role key is only used for
+   `auth.admin.createUser`.
+3. SECURITY DEFINER RPCs your code calls (all defined in the migration chain):
    - `get_qr_table_context(p_qr_token)`
    - `place_qr_order(...)`
    - `open_qr_table_session(...)`
+   - `request_qr_bill(p_session_id)`
+   - `create_qr_service_request(p_table_id, p_type)`
    - `staff_update_order_status(p_order_id, p_status)`
    - `staff_transmit_order_to_pos(p_order_id)`
    - `staff_confirm_payment(p_session_id, p_method, p_notes)`
    - `staff_resolve_service_request(p_request_id)`
+
+### Security lint
+
+`scripts/lint-security.mjs` fails CI if a migration re-introduces dangerous
+patterns (permissive `WITH CHECK (true)` / `USING (true)` writes to `anon`/`public`
+on money/state tables, `TO public` policies, or unrevoked anon write grants):
+
+```bash
+npm run lint:security      # or: node scripts/lint-security.mjs supabase/migrations
+```
+
+It runs automatically in `.github/workflows/security-lint.yml` on migration changes.
 
 ## Roles & flows
 

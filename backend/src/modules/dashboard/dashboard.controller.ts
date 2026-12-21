@@ -1,17 +1,22 @@
-import { Controller, Get, Param, Req } from '@nestjs/common';
+import { Controller, Get, Param, Req, Inject } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { SupabaseService } from '../../database/supabase.service';
-import { CacheService } from '../../cache/cache.service';
-import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
+import { ICACHE_PROVIDER } from '../../cache/cache-provider.interface';
+import type { ICacheProvider } from '../../cache/cache-provider.interface';
+import { Roles, type AuthenticatedRequest } from '../../common/guards/auth.guard';
 
 @ApiTags('dashboard')
 @ApiBearerAuth()
 @Controller('restaurants/:restaurantId/dashboard')
 export class DashboardController {
-  constructor(private readonly supabase: SupabaseService, private readonly cache: CacheService) {}
+  constructor(
+    private readonly supabase: SupabaseService,
+    @Inject(ICACHE_PROVIDER) private readonly cache: ICacheProvider,
+  ) {}
 
   /** Manager KPIs — short-lived cached (15s), computed from authoritative DB. */
   @Get()
+  @Roles('MANAGER')
   async summary(@Param('restaurantId') restaurantId: string, @Req() req: AuthenticatedRequest) {
     const cacheKey = `baros:api:dash:${restaurantId}`;
     const cached = await this.cache.get<Record<string, unknown>>(cacheKey);

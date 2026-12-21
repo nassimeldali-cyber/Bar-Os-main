@@ -1,9 +1,8 @@
 import { Controller, Get, Param, Query, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { SupabaseService } from '../../database/supabase.service';
-import { CacheService } from '../../cache/cache.service';
 import { unwrap } from '../../common/supabase.helpers';
-import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
+import { Roles, type AuthenticatedRequest } from '../../common/guards/auth.guard';
 
 @ApiTags('audit-logs')
 @ApiBearerAuth()
@@ -12,6 +11,7 @@ export class AuditLogsController {
   constructor(private readonly supabase: SupabaseService) {}
 
   @Get()
+  @Roles('MANAGER', 'SERVER')
   async list(@Param('restaurantId') restaurantId: string, @Query('limit') limit: string, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     return unwrap(

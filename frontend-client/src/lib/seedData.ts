@@ -172,52 +172,7 @@ export const SEED_STATE: DbState = {
     },
   ],
 
-  profiles: [
-    {
-      id: PROFILE_IDS.manager,
-      email: 'manager@zoobar.tn',
-      full_name: 'Yassine Gérant',
-      username: 'MANAGER_01',
-      role: 'MANAGER',
-      avatar_url: undefined,
-      is_active: true,
-      created_at: NOW,
-      updated_at: NOW,
-    },
-    {
-      id: PROFILE_IDS.karim,
-      email: 'karim@zoobar.tn',
-      full_name: 'Karim Serveur',
-      username: 'U873',
-      role: 'SERVER',
-      avatar_url: undefined,
-      is_active: true,
-      created_at: NOW,
-      updated_at: NOW,
-    },
-    {
-      id: PROFILE_IDS.sarra,
-      email: 'sarra@zoobar.tn',
-      full_name: 'Sarra Serveuse',
-      username: 'U874',
-      role: 'SERVER',
-      avatar_url: undefined,
-      is_active: true,
-      created_at: NOW,
-      updated_at: NOW,
-    },
-    {
-      id: PROFILE_IDS.nabil,
-      email: 'nabil@zoobar.tn',
-      full_name: 'Nabil Serveur',
-      username: 'NABIL',
-      role: 'SERVER',
-      avatar_url: undefined,
-      is_active: true,
-      created_at: NOW,
-      updated_at: NOW,
-    },
-  ],
+  profiles: [],
 
   restaurantUsers: [
     {

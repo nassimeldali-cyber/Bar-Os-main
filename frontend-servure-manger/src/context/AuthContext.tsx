@@ -183,7 +183,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signUp = async (email: string, password: string, fullName: string): Promise<boolean> => {
     if (isDemoMode || !supabase) {
-      return false;
+      try {
+        const restaurant = dbEngine.getAllRestaurants()[0];
+        if (!restaurant) return false;
+
+        const existing = dbEngine.getProfileByEmail(email);
+        if (existing) return false;
+
+        const username = email.trim().toLowerCase().split('@')[0].toUpperCase();
+        const profile = dbEngine.createServerProfile(restaurant.id, username, fullName, email);
+
+        setCurrentUser(profile);
+        setCurrentRestaurant(restaurant);
+        dbEngine.setRestaurant(restaurant.id);
+        return true;
+      } catch (e) {
+        console.error('Signup error', e);
+        return false;
+      }
     }
 
     setIsLoading(true);

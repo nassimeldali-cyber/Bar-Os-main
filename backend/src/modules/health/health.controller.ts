@@ -1,11 +1,11 @@
 import { Controller, Get } from '@nestjs/common';
 import { Public } from '../../common/guards/auth.guard';
 import { SupabaseService } from '../../database/supabase.service';
-import { CacheService } from '../../cache/cache.service';
+import { SupabaseCacheService } from '../../cache/supabase-cache.service';
 
 @Controller('health')
 export class HealthController {
-  constructor(private readonly supabase: SupabaseService, private readonly cache: CacheService) {}
+  constructor(private readonly supabase: SupabaseService, private readonly cache: SupabaseCacheService) {}
 
   @Public()
   @Get()
@@ -13,17 +13,17 @@ export class HealthController {
     let db = false;
     try {
       const sb = this.supabase.userClient();
-      // categories is readable by anon under RLS — a connectivity + RLS probe.
       const { error } = await sb.from('categories').select('id').limit(1);
       db = !error;
     } catch {
       db = false;
     }
-    const redis = await this.cache.ping();
+
+    const cache = await this.cache.ping();
     return {
       status: db ? 'ok' : 'degraded',
       database: db ? 'up' : 'down',
-      redis: this.cache.enabled ? (redis ? 'up' : 'down') : 'disabled',
+      cache: cache ? 'up' : 'down',
       timestamp: new Date().toISOString(),
     };
   }

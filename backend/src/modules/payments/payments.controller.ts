@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { SupabaseService } from '../../database/supabase.service';
 import { unwrap, unwrapRpc } from '../../common/supabase.helpers';
-import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
+import { Roles, type AuthenticatedRequest } from '../../common/guards/auth.guard';
 
 @ApiTags('payments')
 @ApiBearerAuth()
@@ -12,6 +12,7 @@ export class PaymentsController {
 
   /** Confirms payment + closes session atomically (staff_confirm_payment RPC). */
   @Post('table-sessions/:sessionId/payments')
+  @Roles('MANAGER', 'SERVER')
   async confirm(@Param('sessionId') sessionId: string, @Body() body: { method: string; notes?: string }, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     return unwrapRpc(await sb.rpc('staff_confirm_payment', {
@@ -22,6 +23,7 @@ export class PaymentsController {
   }
 
   @Get('restaurants/:restaurantId/payments')
+  @Roles('MANAGER', 'SERVER')
   async list(@Param('restaurantId') restaurantId: string, @Query('session_id') sessionId: string, @Req() req: AuthenticatedRequest) {
     const sb = this.supabase.userClient(req.headers.authorization);
     let q = sb.from('payments').select('*').eq('restaurant_id', restaurantId).order('created_at', { ascending: false }).limit(200);

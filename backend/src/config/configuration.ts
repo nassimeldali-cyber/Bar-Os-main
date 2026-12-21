@@ -11,6 +11,4 @@ export default registerAs('app', () => ({
     process.env.VITE_SUPABASE_ANON_KEY ??
     '',
   supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY ?? '',
-  upstashRedisRestUrl: process.env.UPSTASH_REDIS_REST_URL ?? '',
-  upstashRedisRestToken: process.env.UPSTASH_REDIS_REST_TOKEN ?? '',
 }));

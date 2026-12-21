@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
-import { dbEngine } from '../../lib/dbEngine';
 import { NotificationDropdown } from './NotificationDropdown';
 import {
   Beer,
@@ -21,20 +20,10 @@ interface StaffNavbarProps {
 }
 
 export const StaffNavbar: React.FC<StaffNavbarProps> = ({ currentView, onNavigate, onSwitchAuthMode }) => {
-  const { currentUser, currentRestaurant, isDemoMode, switchUser, logout } = useAuth();
+  const { currentUser, currentRestaurant, isDemoMode, logout } = useAuth();
   const { unreadCount, playChime } = useRealtime();
   const [showNotifs, setShowNotifs] = useState(false);
   const [showRoleMenu, setShowRoleMenu] = useState(false);
-
-  const staffProfiles = currentRestaurant
-    ? dbEngine.getStaffProfiles(currentRestaurant.id)
-    : [];
-
-  const handleSelectStaff = (profileId: string, role: 'SERVER' | 'MANAGER') => {
-    switchUser(profileId);
-    setShowRoleMenu(false);
-    onNavigate(role);
-  };
 
   return (
     <header className="sticky top-0 z-40 bg-slate-900 border-b border-slate-800 text-white shadow-md">
@@ -63,10 +52,6 @@ export const StaffNavbar: React.FC<StaffNavbarProps> = ({ currentView, onNavigat
         <div className="flex items-center gap-1 sm:gap-2 bg-slate-950/60 p-1 rounded-xl border border-slate-800">
           <button
             onClick={() => {
-              if (isDemoMode && currentView !== 'SERVER') {
-                const serverProfile = staffProfiles.find((p) => p.role === 'SERVER');
-                if (serverProfile) switchUser(serverProfile.id);
-              }
               onNavigate('SERVER');
             }}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition ${
@@ -81,10 +66,6 @@ export const StaffNavbar: React.FC<StaffNavbarProps> = ({ currentView, onNavigat
 
           <button
             onClick={() => {
-              if (isDemoMode && currentView !== 'MANAGER') {
-                const managerProfile = staffProfiles.find((p) => p.role === 'MANAGER');
-                if (managerProfile) switchUser(managerProfile.id);
-              }
               onNavigate('MANAGER');
             }}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition ${
@@ -158,31 +139,6 @@ export const StaffNavbar: React.FC<StaffNavbarProps> = ({ currentView, onNavigat
                       <LogIn className="w-3.5 h-3.5" />
                       Connexion / Inscription
                     </button>
-                  ) : isDemoMode ? (
-                    <>
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-3 py-1.5">
-                        Changer de compte
-                      </p>
-                      {staffProfiles.map((staff) => (
-                        <button
-                          key={staff.id}
-                          onClick={() => handleSelectStaff(staff.id, staff.role)}
-                          className={`w-full text-left px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between transition ${
-                            currentUser?.id === staff.id
-                              ? 'bg-amber-100 text-amber-900 font-semibold'
-                              : 'hover:bg-slate-100 text-slate-700'
-                          }`}
-                        >
-                          <div>
-                            <div>{staff.full_name} ({staff.role === 'MANAGER' ? 'Gérant' : 'Serveur'})</div>
-                            <div className="text-[10px] text-slate-400">{staff.username}</div>
-                          </div>
-                          {currentUser?.id === staff.id && (
-                            <span className="w-2 h-2 rounded-full bg-amber-500" />
-                          )}
-                        </button>
-                      ))}
-                    </>
                   ) : (
                     <div className="px-3 py-2">
                       <p className="text-xs font-bold text-slate-900">{currentUser.full_name}</p>
