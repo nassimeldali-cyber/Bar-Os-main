@@ -27,7 +27,8 @@ import {
   ServerTableAssignment,
   OrderStatus,
   PaymentMethod,
-  ServiceRequestType
+  ServiceRequestType,
+  UserRole
 } from '../types/database';
 import { supabase, isSupabaseConfigured } from './supabaseClient';
 import { fetchQrContext, mutateQr, invalidateMenuCache } from './api/edgeFunctions';
@@ -778,7 +779,13 @@ class DatabaseEngine {
     return this.getState().profiles.filter((p) => userIds.includes(p.id));
   }
 
-  public createServerProfile(restaurantId: string, username: string, fullName: string, email: string): Profile {
+  public createServerProfile(
+    restaurantId: string,
+    username: string,
+    fullName: string,
+    email: string,
+    role: UserRole = 'SERVER'
+  ): Profile {
     this.getState();
     if (this.isRemoteActive()) {
       throw new Error(
@@ -792,7 +799,7 @@ class DatabaseEngine {
         (p.email || '').toLowerCase() === email.trim().toLowerCase()
     );
     if (existing) {
-      throw new Error(`Un serveur avec cet identifiant ou cet email existe déjà (${username})`);
+      throw new Error(`Un compte avec cet identifiant ou cet email existe déjà (${username})`);
     }
 
     const newProfile: Profile = {
@@ -800,7 +807,7 @@ class DatabaseEngine {
       email: email.trim().toLowerCase(),
       full_name: fullName.trim(),
       username: username.trim().toUpperCase(),
-      role: 'SERVER',
+      role,
       is_active: true,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
@@ -811,11 +818,17 @@ class DatabaseEngine {
       id: generateUUID(),
       restaurant_id: restaurantId,
       user_id: newProfile.id,
-      role: 'SERVER',
+      role,
       created_at: new Date().toISOString()
     });
 
-    this.logAudit(restaurantId, 'CREATE_SERVER', 'PROFILE', newProfile.id, { username, fullName });
+    this.logAudit(
+      restaurantId,
+      role === 'MANAGER' ? 'CREATE_MANAGER' : 'CREATE_SERVER',
+      'PROFILE',
+      newProfile.id,
+      { username, fullName, role }
+    );
     this.persistLocal();
     return newProfile;
   }

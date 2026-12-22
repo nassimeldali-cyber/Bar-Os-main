@@ -4,6 +4,8 @@ import { backend, isBackendConfigured } from '../../lib/api/backendClient';
 import { supabase } from '../../lib/supabaseClient';
 import { useAuth } from '../../context/AuthContext';
 import { useRealtime } from '../../context/RealtimeContext';
+import { useI18n } from '../../lib/i18n';
+import { Modal } from '../ui';
 import { QRCodeModal } from '../common/QRCodeModal';
 import {
   TableItem,
@@ -25,7 +27,8 @@ import {
   FileText,
   Wifi,
   Eye,
-  EyeOff
+  EyeOff,
+  X
 } from 'lucide-react';
 
 interface ManagerViewProps {
@@ -35,6 +38,9 @@ interface ManagerViewProps {
 export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) => {
   const { currentRestaurant, currentUser, isDemoMode } = useAuth();
   const { lastEventTimestamp } = useRealtime();
+  const { t, isRTL } = useI18n();
+  const [toast, setToast] = useState<string | null>(null);
+  const notify = (msg?: string) => setToast(msg || '');
 
   const [activeTab, setActiveTab] = useState<
     'KPIS' | 'TABLES' | 'SERVERS' | 'MENU' | 'SESSIONS' | 'PAYMENTS' | 'AUDIT' | 'TESTS'
@@ -167,7 +173,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
         dbEngine.createTable(restaurantId, newTableNum.trim(), newTableZone);
       } else {
         if (!isBackendConfigured) {
-          alert('Le backend NestJS doit être configuré (VITE_API_BASE_URL) pour créer des tables en mode Live.');
+          notify('Le backend NestJS doit être configuré (VITE_API_BASE_URL) pour créer des tables en mode Live.');
           return;
         }
         await backend.tables.create(restaurantId, {
@@ -182,23 +188,27 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
       setNewTableCapacity('4');
       setIsAddingTable(false);
     } catch (err: any) {
-      alert(err?.message);
+      notify(err?.message);
     }
   };
 
   const handleCreateServer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newServerUsername || !newServerName || !newServerEmail) return;
+    if (currentUser?.role !== 'MANAGER') {
+      notify('Seul un Gérant peut créer un compte Serveur.');
+      return;
+    }
     try {
       if (isDemoMode) {
         dbEngine.createServerProfile(restaurantId, newServerUsername, newServerName, newServerEmail);
       } else {
         if (!newServerPassword || newServerPassword.length < 8) {
-          alert('Un mot de passe (min 8 caractères) est requis en mode Live.');
+          notify('Un mot de passe (min 8 caractères) est requis en mode Live.');
           return;
         }
         if (!isBackendConfigured) {
-          alert('Le backend NestJS doit être configuré (VITE_API_BASE_URL) pour créer des serveurs en mode Live.');
+          notify('Le backend NestJS doit être configuré (VITE_API_BASE_URL) pour créer des serveurs en mode Live.');
           return;
         }
         await backend.staff.create(restaurantId, {
@@ -215,7 +225,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
       setNewServerPassword('');
       setIsAddingServer(false);
     } catch (err: any) {
-      alert(err?.message || 'Erreur lors de la création du serveur');
+      notify(err?.message || 'Erreur lors de la création du serveur');
     }
   };
 
@@ -226,13 +236,13 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
         return;
       }
       if (!isBackendConfigured) {
-        alert('Le backend NestJS doit être configuré (VITE_API_BASE_URL) pour la rotation QR en mode Live.');
+        notify('Le backend NestJS doit être configuré (VITE_API_BASE_URL) pour la rotation QR en mode Live.');
         return;
       }
       await backend.tables.rotateQr(restaurantId, tableId);
       await dbEngine.refreshStateFromSupabase();
     } catch (err: any) {
-      alert(err?.message || 'Erreur lors de la rotation du QR');
+      notify(err?.message || 'Erreur lors de la rotation du QR');
     }
   };
 
@@ -277,18 +287,18 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
 
   const handleImageUpload = async (file: File): Promise<string | null> => {
     if (!isBackendConfigured) {
-      alert('Image upload requires backend to be configured (VITE_API_BASE_URL)');
+      notify('Image upload requires backend to be configured (VITE_API_BASE_URL)');
       return null;
     }
     if (!file) return null;
 
     const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
     if (!validTypes.includes(file.type)) {
-      alert('Only JPEG, PNG, WebP or GIF images are allowed (max 5MB)');
+      notify('Only JPEG, PNG, WebP or GIF images are allowed (max 5MB)');
       return null;
     }
     if (file.size > 5 * 1024 * 1024) {
-      alert('Image size must be less than 5MB');
+      notify('Image size must be less than 5MB');
       return null;
     }
 
@@ -297,7 +307,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
       const session = await supabase.auth.getSession();
       const token = session.data?.session?.access_token;
       if (!token) {
-        alert('Session expired. Please log in again.');
+        notify('Session expired. Please log in again.');
         return null;
       }
 
@@ -320,7 +330,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
       const data = await response.json();
       return data.url ?? null;
     } catch (err: any) {
-      alert(err?.message || 'Failed to upload image');
+      notify(err?.message || 'Failed to upload image');
       return null;
     } finally {
       setIsUploadingImage(false);
@@ -348,7 +358,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
         });
       } else {
         if (!isBackendConfigured) {
-          alert('Le backend NestJS doit être configuré (VITE_API_BASE_URL) pour modifier des tables en mode Live.');
+          notify('Le backend NestJS doit être configuré (VITE_API_BASE_URL) pour modifier des tables en mode Live.');
           return;
         }
         await backend.tables.update(restaurantId, editingTable.id, {
@@ -361,7 +371,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
       }
       setEditingTable(null);
     } catch (err: any) {
-      alert(err?.message);
+      notify(err?.message);
     }
   };
 
@@ -370,7 +380,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
     try {
       dbEngine.deleteTable(t.id);
     } catch (err: any) {
-      alert(err?.message);
+      notify(err?.message);
     }
   };
 
@@ -391,7 +401,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
       });
       setEditingCategory(null);
     } catch (err: any) {
-      alert(err?.message);
+      notify(err?.message);
     }
   };
 
@@ -400,7 +410,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
     try {
       dbEngine.deleteCategory(c.id);
     } catch (err: any) {
-      alert(err?.message);
+      notify(err?.message);
     }
   };
 
@@ -420,7 +430,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
     if (!editingProduct || !editProdName.trim() || !editProdCategory || !editProdPrice) return;
     const price = parseFloat(editProdPrice);
     if (isNaN(price) || price < 0) {
-      alert('Prix invalide');
+      notify('Prix invalide');
       return;
     }
     try {
@@ -434,7 +444,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
       });
       setEditingProduct(null);
     } catch (err: any) {
-      alert(err?.message);
+      notify(err?.message);
     }
   };
 
@@ -443,7 +453,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
     try {
       dbEngine.deleteProduct(p.id);
     } catch (err: any) {
-      alert(err?.message);
+      notify(err?.message);
     }
   };
 
@@ -504,13 +514,13 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
       <div className="bg-white border-b border-slate-200 sticky top-16 z-20 shadow-2xs">
         <div className="max-w-7xl mx-auto px-4 flex items-center gap-2 overflow-x-auto py-2.5">
           {[
-            { id: 'KPIS', label: 'Indicateurs KPIs', icon: TrendingUp },
-            { id: 'TABLES', label: 'Gestion Tables & QR', icon: QrCode },
-            { id: 'SERVERS', label: 'Serveurs & Affectations', icon: Users },
-            { id: 'MENU', label: 'Menu & Produits', icon: UtensilsCrossed },
-            { id: 'SESSIONS', label: 'Sessions & Commandes', icon: Clock },
-            { id: 'PAYMENTS', label: 'Encaissements', icon: CreditCard },
-            { id: 'AUDIT', label: 'Journal d\'Audit', icon: FileText }
+            { id: 'KPIS', label: t('manager.kpis'), icon: TrendingUp },
+            { id: 'TABLES', label: t('manager.tables'), icon: QrCode },
+            { id: 'SERVERS', label: t('manager.servers'), icon: Users },
+            { id: 'MENU', label: t('manager.menu'), icon: UtensilsCrossed },
+            { id: 'SESSIONS', label: t('manager.sessions'), icon: Clock },
+            { id: 'PAYMENTS', label: t('manager.payments'), icon: CreditCard },
+            { id: 'AUDIT', label: t('manager.audit'), icon: FileText }
           ].map((tab) => {
             const Icon = tab.icon;
             const isSelected = activeTab === tab.id;
@@ -533,7 +543,7 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
       </div>
 
       {/* Main Container */}
-      <main className="max-w-7xl mx-auto px-4 py-6">
+      <main className="max-w-7xl mx-auto px-4 py-6 pb-10 md:pb-8">
         {/* ===================================================================
             TAB 1: KPIS DASHBOARD
            =================================================================== */}
@@ -978,14 +988,16 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
                  <h2 className="font-black text-base text-slate-900">Équipe & Affectation des Tables</h2>
                  <p className="text-xs text-slate-500">Affectez plusieurs tables à chaque serveur (Section 7 & 13)</p>
                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setIsAddingServer(true)}
-                    className="py-2 px-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
-                  >
-                    + Nouveau Serveur
-                  </button>
-                </div>
+                 <div className="flex items-center gap-2">
+                   {currentUser?.role === 'MANAGER' && (
+                     <button
+                       onClick={() => setIsAddingServer(true)}
+                       className="py-2 px-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+                     >
+                       + Nouveau Serveur
+                     </button>
+                   )}
+                 </div>
              </div>
 
             {/* Add Server Form */}
@@ -1751,6 +1763,23 @@ export const ManagerView: React.FC<ManagerViewProps> = ({ onOpenTableClient }) =
             if (onOpenTableClient) onOpenTableClient(restId, tblId, qrToken);
           }}
         />
+      )}
+
+      {/* Toast notification */}
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto sm:right-6 z-[60] max-w-sm mx-auto sm:mx-0 bg-slate-950 text-white rounded-2xl px-4 py-3 shadow-2xl border border-slate-700 animate-in slide-in-from-bottom-3 flex items-start gap-3"
+        >
+          <div className="flex-1 text-xs leading-snug">{toast}</div>
+          <button
+            onClick={() => setToast(null)}
+            aria-label={t('common.close')}
+            className="text-slate-400 hover:text-white p-1 rounded"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       )}
     </div>
   );

@@ -191,7 +191,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (existing) return false;
 
         const username = email.trim().toLowerCase().split('@')[0].toUpperCase();
-        const profile = dbEngine.createServerProfile(restaurant.id, username, fullName, email);
+        const profile = dbEngine.createServerProfile(restaurant.id, username, fullName, email, 'MANAGER');
 
         setCurrentUser(profile);
         setCurrentRestaurant(restaurant);
@@ -211,6 +211,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         options: {
           data: {
             full_name: fullName,
+            role: 'MANAGER',
           },
         },
       });

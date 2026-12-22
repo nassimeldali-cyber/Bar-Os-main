@@ -1,8 +1,8 @@
-import { BadRequestException, Body, Controller, NotFoundException, Param, Patch, Post, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, NotFoundException, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { SupabaseService } from '../../database/supabase.service';
-import { CurrentUser, Roles } from '../../common/guards/auth.guard';
+import { CurrentUser, JwtAuthGuard, Roles, RolesGuard } from '../../common/guards/auth.guard';
 import type { AuthUser } from '../../common/guards/auth.guard';
 import { unwrap } from '../../common/supabase.helpers';
 import type { AuthenticatedRequest } from '../../common/guards/auth.guard';
@@ -19,8 +19,16 @@ import { CreateStaffDto, UpdateStaffStatusDto } from './dto/create-staff.dto';
 export class StaffController {
   constructor(private readonly supabase: SupabaseService) {}
 
+  /**
+   * Create a SERVER account. Restricted to MANAGER role for the target restaurant.
+   * Defense-in-depth: the controller re-verifies MANAGER membership for the exact
+   * restaurantId from the URL (not from the body), so cross-restaurant creation
+   * and role tampering are impossible.
+   */
   @Post()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('MANAGER')
+  @Throttle({ default: { limit: 5, ttl: 3600 } }) // 5 per hour — sensitive operation
   async create(
     @Param('restaurantId') restaurantId: string,
     @Body() body: CreateStaffDto,
@@ -29,7 +37,23 @@ export class StaffController {
   ) {
     const { username, fullName, email, password } = body;
 
+    // Defense-in-depth: verify the caller is a MANAMBER of THIS restaurant.
+    // The RolesGuard already does this, but we re-check here so the endpoint
+    // is secure even if the guard is ever bypassed or misapplied.
+    const sb = this.supabase.userClient(req.headers.authorization);
+    const { data: membership, error: memErr } = await sb
+      .from('restaurant_users')
+      .select('role, user_id')
+      .eq('restaurant_id', restaurantId)
+      .eq('user_id', caller.id)
+      .maybeSingle();
+
+    if (memErr || !membership || membership.role !== 'MANAGER') {
+      throw new ForbiddenException('Only a MANAGER of this restaurant can create SERVER accounts.');
+    }
+
     // 1. Create the Supabase Auth user (service role — no user JWT can do this).
+    // Supabase handles password hashing (bcrypt) server-side.
     const admin = this.supabase.adminClient();
     const { data: created, error: createErr } = await admin.auth.admin.createUser({
       email: email.toLowerCase(),
@@ -43,7 +67,7 @@ export class StaffController {
     const userId = created.user.id;
 
     // 2. Profile + membership via the CALLER's client (RLS-checked).
-    const sb = this.supabase.userClient(req.headers.authorization);
+    // Role is hardcoded to 'SERVER' — never trusted from the frontend.
     const profile = unwrap(
       await sb.from('profiles').upsert({
         id: userId,

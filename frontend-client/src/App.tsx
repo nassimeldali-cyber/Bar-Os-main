@@ -12,6 +12,7 @@
 
 import React, { useState, useEffect, Suspense } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { I18nProvider } from './lib/i18n';
 import { RealtimeProvider, useRealtime } from './context/RealtimeContext';
 import { ClientView } from './components/client/ClientView';
 import { dbEngine } from './lib/dbEngine';
@@ -113,10 +114,12 @@ function MainApp() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <RealtimeProvider>
-        <MainApp />
-      </RealtimeProvider>
-    </AuthProvider>
+    <I18nProvider>
+      <AuthProvider>
+        <RealtimeProvider>
+          <MainApp />
+        </RealtimeProvider>
+      </AuthProvider>
+    </I18nProvider>
   );
 }

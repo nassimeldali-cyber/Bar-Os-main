@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { dbEngine } from '../../lib/dbEngine';
 import { isSupabaseConfigured } from '../../lib/supabaseClient';
 import { useRealtime } from '../../context/RealtimeContext';
+import { useI18n } from '../../lib/i18n';
+import { Languages } from 'lucide-react';
 import {
   TableItem,
   Restaurant,
@@ -76,6 +78,9 @@ export const ClientView: React.FC<ClientViewProps> = ({
   const [orderSuccessBanner, setOrderSuccessBanner] = useState<string | null>(null);
   const [serviceMessage, setServiceMessage] = useState<string | null>(null);
   const [orderNotes, setOrderNotes] = useState('');
+  const [toast, setToast] = useState<string | null>(null);
+  const { t, locale, setLocale, isRTL } = useI18n();
+  const notify = (msg?: string) => setToast(msg || '');
 
   // Selected product detail modal
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -247,7 +252,7 @@ export const ClientView: React.FC<ClientViewProps> = ({
       setTimeout(() => setOrderSuccessBanner(null), 5000);
       loadData();
     } catch (err: any) {
-      alert(err?.message || 'Erreur lors de la commande');
+      notify(err?.message || 'Erreur lors de la commande');
     } finally {
       setIsSubmittingOrder(false);
     }
@@ -272,7 +277,7 @@ export const ClientView: React.FC<ClientViewProps> = ({
   const handleConfirmRequestBill = () => {
     if (!session) return;
     if (session.total_amount <= 0 && sessionOrders.length === 0) {
-      alert("Vous n'avez pas encore passé de commande sur cette table.");
+      notify("Vous n'avez pas encore passé de commande sur cette table.");
       return;
     }
 
@@ -376,6 +381,15 @@ export const ClientView: React.FC<ClientViewProps> = ({
               >
                 <Wifi className="w-3.5 h-3.5 text-sky-400" />
                 <span>Wi-Fi</span>
+              </button>
+
+              <button
+                onClick={() => setLocale(locale === 'fr' ? 'ar' : locale === 'ar' ? 'en' : 'fr')}
+                aria-label="Changer la langue"
+                className="h-8 px-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-amber-300 flex items-center gap-1 border border-slate-700 text-[11px] font-bold transition"
+              >
+                <Languages className="w-3.5 h-3.5 text-amber-400" />
+                <span>{locale.toUpperCase()}</span>
               </button>
 
               {onSwitchTable && (
@@ -507,6 +521,18 @@ export const ClientView: React.FC<ClientViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Toast */}
+      {toast && (
+        <div role="status" className="max-w-md mx-auto px-4 mt-3">
+          <div className="bg-slate-900 border border-slate-700 text-white p-3 rounded-2xl text-xs flex items-center justify-between shadow-xl">
+            <span className="leading-snug">{toast}</span>
+            <button onClick={() => setToast(null)} aria-label="Fermer" className="text-slate-400 hover:text-white p-1">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* =====================================================================
           QUICK SERVICE ACTIONS BAR (SERVEUR, EAU, HISTORIQUE, ADDITION)
