@@ -16,6 +16,7 @@ import { TableSessionsModule } from './modules/table-sessions/table-sessions.mod
 import { OrdersModule } from './modules/orders/orders.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { ServiceRequestsModule } from './modules/service-requests/service-requests.module';
+import { ServerAssignmentModule } from './modules/server-assignment/server-assignment.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { StaffModule } from './modules/staff/staff.module';
@@ -57,6 +58,7 @@ import { UploadModule } from './modules/upload/upload.module';
     OrdersModule,
     PaymentsModule,
     ServiceRequestsModule,
+    ServerAssignmentModule,
     NotificationsModule,
     DashboardModule,
     StaffModule,
